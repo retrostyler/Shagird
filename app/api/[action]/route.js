@@ -8,12 +8,13 @@ const rate=new Map();
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const text=(v,n=4000)=>{if(typeof v!=='string'||!v.trim()||v.length>n)throw fail('Enter valid text within the length limit.');return v.trim();};
+function context(v){if(!v||typeof v!=='object')return {};const out={};for(const key of ['goal','tools','constraints','outcome','time','level','reflection','photoFeedback','photoStatus','conceptFeedback','conceptStatus','previous','attempts']){if(typeof v[key]==='string')out[key]=v[key].slice(0,1500);else if(typeof v[key]==='number'&&Number.isFinite(v[key]))out[key]=v[key];}return out;}
 function step(v){if(!v||typeof v!=='object')throw fail('Invalid step.');return {title:text(v.title,120),instruction:text(v.instruction,1000),rubric:text(v.rubric,500),question:text(v.question,400),key:text(v.key,500)};}
 export async function GET(_req,{params}){const {action}=await params;return action==='status'?json({ok:true,data:{live:Boolean(process.env.SARVAM_API_KEY)},cached:false}):json({ok:false,error:'Not found'},404);}
 export async function POST(req,{params}){
  try{
  const {action}=await params;
- if(!['curriculum','coach','photo','assess','transcribe','dictate','speak','translate','document'].includes(action))return json({ok:false,error:'Not found'},404);
+ if(!['curriculum','coach','adapt','photo','assess','transcribe','dictate','speak','translate','document'].includes(action))return json({ok:false,error:'Not found'},404);
  const now=Date.now(),ip=req.headers.get('x-real-ip')||req.headers.get('x-forwarded-for')?.split(',')[0]||'unknown';
  for(const [k,v] of rate)if(now-v.start>60000)rate.delete(k);
  const bucket=rate.get(ip)||{start:now,n:0};bucket.n++;rate.set(ip,bucket);
@@ -28,8 +29,9 @@ export async function POST(req,{params}){
   else{if(!/^(audio\/|video\/webm|video\/mp4)/.test(file.type))throw fail('Choose an audio recording.');data=await api.transcribe(file,language,action==='dictate');}
  }else{
   const input=await req.json(),language=validateLang(input.language);
-  if(action==='curriculum'){const base=projects.find(p=>p.id===input.projectId);const skill=base?base.title:text(input.skill,160);data=await api.curriculum({skill,level:input.level==='Intermediate'?'Intermediate':'Beginner',language,reference:typeof input.reference==='string'?input.reference.slice(0,10000):'',base});}
-  if(action==='coach')data=await api.coach({step:step(input.step),question:text(input.question,2000),language,history:(Array.isArray(input.history)?input.history:[]).slice(-4).map(x=>({question:String(x?.question||'').slice(0,500),answer:String(x?.answer||'').slice(0,1000)}))});
+  if(action==='curriculum'){const base=projects.find(p=>p.id===input.projectId);const skill=base?base.title:text(input.skill,160);data=await api.curriculum({skill,level:['Intermediate','Advanced'].includes(input.level)?input.level:'Beginner',language,reference:typeof input.reference==='string'?input.reference.slice(0,10000):'',base,profile:context(input.profile)});}
+  if(action==='coach')data=await api.coach({step:step(input.step),question:text(input.question,2000),language,history:(Array.isArray(input.history)?input.history:[]).slice(-4).map(x=>({question:String(x?.question||'').slice(0,500),answer:String(x?.answer||'').slice(0,1000)})),context:context(input.context)});
+  if(action==='adapt')data=await api.adapt({step:step(input.step),language,context:context(input.context)});
   if(action==='assess')data=await api.assess({step:step(input.step),answer:text(input.answer,2000),language});
   if(action==='speak')data=await api.speak(text(input.text,2500),language);
   if(action==='translate')data=await api.translate(text(input.text,1000),language);

@@ -23,7 +23,7 @@ npm run build
 npm start
 ```
 
-## Flagship demo
+## Example walkthrough
 
 1. Choose **Make a cup of masala chai** and a learning language.
 2. Hear the ustaad narrate the step. Ask a question with the microphone.
@@ -31,7 +31,15 @@ npm start
 4. Explain the concept in your own words. Get feedback, then personally confirm practice.
 5. Repeat, then export the learning journal.
 
-Paper folding, pencil shading and custom low-risk curricula are beta modules. The flagship is chai; full live verification is pending.
+Paper folding, pencil shading and custom low-risk curricula are beta modules. Chai is one curated launch example, not a restriction on the product. The core experience starts with a learner-defined goal, tools, time, and desired outcome. Full live verification is pending.
+
+## Product workflow
+
+- **Define your outcome:** enter or dictate a goal, specify experience, time, tools, constraints and a source guide.
+- **Review the individualized path:** approve a progressive curriculum with visible criteria, outcomes, and conceptual questions.
+- **Practice and show:** listen, do the work, upload a photo or screenshot, ask context-aware questions, and explain what you learned.
+- **Improve:** each AI review is recorded as a separate attempt. Ask the ustaad for a targeted retry exercise based on the latest feedback and learner reflection.
+- **Build a skill journal:** keep multiple local apprenticeships, resume each independently, and export practice evidence and feedback history. Physical practice, visual review, and concept assessment remain separate.
 
 ## Model architecture
 
@@ -79,7 +87,7 @@ Serverless instance caps are not a distributed quota or abuse prevention system.
 
 ## Current status
 
-Implemented Next.js UI and server adapters, curated practice mode, photo and voice capture, localized curriculum generation, translation, document import, learning journal. Unit tests and production build pass. **Live provider calls, mobile browser verification and deployment remain pending.**
+Implemented an outcome-first apprenticeship workspace, personal curriculum preview, multi-project persistence, voice/photo coaching, adaptive retry exercises, separate conceptual and visual evidence, and a learning journal. Thirteen automated tests and the production build pass. Desktop and mobile browser smoke tests cover practice, workspace persistence, and a mocked retry response. **Live provider calls, physical-device validation, and deployment remain pending.**
 
 ## Official Sarvam references
 
