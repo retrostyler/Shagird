@@ -4,7 +4,7 @@
 **Track:** Learn a New Skill
 
 ## What are you building, and who is it for?
-Shagird is a voice-first AI apprenticeship agent for anyone who wants to learn a practical skill but lacks a patient teacher. It guides a learner through a project, speaks instructions in their own language, listens to questions, analyzes visible evidence from photos, and checks their understanding before the next step. Learners can define their own practical goal, tools, experience, time and desired result, then receive a personalized path. Making masala chai is an illustrative starter, not the scope of the platform.
+Shagird is a voice-first AI apprenticeship agent for anyone who wants to learn a practical skill but lacks a patient teacher. It guides a learner through a project, speaks instructions in their own language, listens to questions, analyzes visible evidence from photos, and checks their understanding before the next step. Learners can define their own practical goal, tools, experience and time, then receive a personalized path. Making masala chai is an illustrative starter, not the scope of the platform.
 
 ## Why this idea?
 Most learning apps tell you what to know. Shagird teaches you what to do, then helps you improve while you're doing it. It brings personalized, native-language coaching to practical skills that are often learned informally from another person.
@@ -29,6 +29,6 @@ Most learning apps tell you what to know. Shagird teaches you what to do, then h
 
 **Core loop:** Define the outcome → design the path → listen → practice → show → explain → refine → build a skill journal.
 
-**Sarvam architecture:** 105B (coach/curriculum), Saaras (voice), Bulbul (narration), Token Factory Gemma 4 (image description), Clef (image rubric), Prism (teach-back), Mayura (translation), Dictate (spoken reflection), Document AI (import guide). Real-world feedback is limited to visible evidence; learners confirm their own physical work.
+**Sarvam architecture:** 105B (coach/curriculum), Saaras (voice), Bulbul (narration), Token Factory Gemma4 (image observation), 105B (criterion-grounded photo feedback and reflection), Mayura (build-time translation). Real-world feedback is limited to visible evidence; learners confirm their own physical work.
 
 **Progress:** Code implementation; live testing pending.

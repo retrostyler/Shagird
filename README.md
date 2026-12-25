@@ -1,101 +1,104 @@
 # Shagird
 
-**Your AI ustaad. Learn by doing.** Shagird is a voice-first, multilingual apprenticeship agent for practical skills. It guides a learner through a project, answers spoken questions, reviews photographs of their work and checks conceptual understanding.
+**Skills are earned. Not just watched.**
 
-Sarvam Year-End Hackathon — **Learn a New Skill**.
+Shagird is a voice-and-vision apprenticeship room for learning practical skills by doing them. Designed for first-time cooks, makers, and learners who prefer speaking their own language over reading long instructions.
 
-## Run locally
+**Learn → Do → Show → Explain**
 
-Node.js 22+ required.
+Start with masala chai, a paper boat, or a pencil-shaded sphere. Choose one of ten Indian languages (or English), listen to a mentor, ask a spoken question, show a photo of your work, receive a concrete correction, and reflect on what you learned. A local learning record preserves your practice and distinguishes actual photo reviews from self-reported or cached practice.
+
+## Architecture
+
+```
+ Mobile / desktop browser
+     │  localStorage: learning journal, language, progress
+     │  canvas: 1024 px JPEG; microphone: 15 seconds
+     ▼
+ Next.js App Router (TypeScript + Tailwind + shadcn primitives)
+     │  /api/{curriculum,coach,transcribe,speak,vision,reflect}
+     ▼
+ lib/sarvam.ts             | DEMO_MODE=true / no key / provider fallback
+     │                     └─ lib/demo.ts + lib/skills.ts
+     │                        localized cached responses + local speech
+     ├─ Sarvam 105B: custom curricula, question answers, reflection
+     ├─ Saaras: learner speech → text
+     ├─ Bulbul: step / feedback text → speech
+     └─ Token Factory Gemma4: work photo → visible observations
+                       └─ 105B: observations + criteria → coaching
+ Build-time only:
+ scripts/seed.ts → Mayura → lib/mayura.generated.json → localized seeds
+```
+
+All network calls to Sarvam are server-side. No API key, account, database, or login is required on the client. A photo is sent only when the learner requests review; raw photo/audio is not saved in localStorage. The local journal stores text and review outcomes. Photos and recordings are processed by the API/provider in live mode.
+
+## Local setup
+
+Requirements: Node.js 22+, npm.
 
 ```bash
+git clone https://github.com/retrostyler/Shagird.git
+cd Shagird
 npm ci
 cp .env.example .env.local
-# Add your own SARVAM_API_KEY to .env.local. Never commit it.
 npm run dev
 ```
 
-Open http://localhost:3000. With no key, the English curated practice lessons are usable without AI; AI features clearly report that credentials are required. No mock feedback is ever presented as a real result.
+Open http://localhost:3000.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `SARVAM_API_KEY` | Private server-only Sarvam subscription key. Leave empty for the offline demo. |
+| `DEMO_MODE` | `true` forces cached demo operation; `false` uses live APIs when a key is present. |
+| `MAX_API_CALLS` | Per-process call budget (default 250 for live app; seed script default 2500). |
+
+Set server environment variables in your own Vercel project if deploying. Do not prefix the key with NEXT_PUBLIC_. No Vercel configuration or deployment is performed by this repository. Every API action uses Node runtime and a 60-second limit. Production build: `npm run build`; local production server: `npm start`.
+
+**Live demo:** deployment URL to be supplied by the project owner.
+
+## Sarvam integrations
+
+| Capability | Model / service | Real job |
+| --- | --- | --- |
+| Curriculum, answers, reflection, photo coaching | Sarvam 105B | Creates personalized practice paths and responds to learner evidence. |
+| Speech-to-text | Saaras v4 | Transcribes a microphone recording in the chosen language. |
+| Text-to-speech | Bulbul v4 Flash | Speaks step guidance and answers aloud. |
+| Photo observation | Gemma4 through Sarvam Token Factory | Sees the work photo and describes evidence; 105B evaluates that evidence against step criteria. |
+| Build-time localization | Mayura v1 | Translates seed text ahead of time. No runtime translation call. |
+
+Sarvam Document AI is document parsing/OCR, not a general visual inspection model. The adapter uses Token Factory's multimodal model for photos instead. Model availability can depend on the Sarvam account; adapters and model IDs are centralized in `lib/sarvam.ts`. Live credentials are required to perform end-to-end provider verification.
+
+## The visual review
+
+A review contains concrete visible observations, one actionable correction, and a state: aligned, retry, retake, or unverified. Blurry, poorly lit or uncertain photos request retakes. No numerical confidence or claims of hidden defects, taste, temperature, safety, or certified proficiency. Photos of hot cookware should only be taken when safe; never hold a phone over a hot stove.
+
+## Offline / cached mode
+
+The three complete seed lessons work in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi and Odia. With demo mode enabled no outbound requests are made. A bundled eSpeak synthesizer reads the lesson locally (the badge says offline voice, not Bulbul). Voice questions have a visibly labeled sample transcript; a learner may edit it or type instead. Photo review returns explicitly unverified example guidance, not an invented description of an uploaded image. Custom curriculum generation requires live service.
+
+The initial release includes editorial translations in `lib/skills.ts` and a separate checked-in Mayura output file (initially empty). They must not be represented as API-generated unless actually generated. To generate and commit authentic Mayura output, use a privately configured key **in an environment that can access Sarvam**:
 
 ```bash
+# One limited trial
+npm run seed -- --skill=chai --language=hi-IN
+# Complete all 30 skill-language pairs (uses API credits)
+npm run seed
+```
+
+The script saves after each pair, skips completed pairs, supports `--force`, and uses the same centralized adapter. Review generated language quality and commit `lib/mayura.generated.json`. A key stored exclusively in a deployed Vercel environment is not accessible to the local generator.
+
+## Validation
+
+```bash
+npm run typecheck
 npm test
 npm run build
-npm start
 ```
 
-## Example walkthrough
+Tests cover all 33 localized lessons, session progress, cached-vs-live evidence, offline synthesis, API error handling and mocked provider contracts. CI runs these checks on pushes and PRs. Live testing with an actual Sarvam key remains necessary to verify account-specific model access and current response behavior.
 
-1. Choose **Make a cup of masala chai** and a learning language.
-2. Hear the ustaad narrate the step. Ask a question with the microphone.
-3. Safely photograph the completed work; Shagird reviews visible evidence.
-4. Explain the concept in your own words. Get feedback, then personally confirm practice.
-5. Repeat, then export the learning journal.
+## Demo
 
-Paper folding, pencil shading and custom low-risk curricula are beta modules. Chai is one curated launch example, not a restriction on the product. The core experience starts with a learner-defined goal, tools, time, and desired outcome. Full live verification is pending.
+See [DEMO.md](DEMO.md) for the 90-second video script and recommended real-photo test.
 
-## Product workflow
-
-- **Define your outcome:** enter or dictate a goal, specify experience, time, tools, constraints and a source guide.
-- **Review the individualized path:** approve a progressive curriculum with visible criteria, outcomes, and conceptual questions.
-- **Practice and show:** listen, do the work, upload a photo or screenshot, ask context-aware questions, and explain what you learned.
-- **Improve:** each AI review is recorded as a separate attempt. Ask the ustaad for a targeted retry exercise based on the latest feedback and learner reflection.
-- **Build a skill journal:** keep multiple local apprenticeships, resume each independently, and export practice evidence and feedback history. Physical practice, visual review, and concept assessment remain separate.
-
-## Model architecture
-
-| Service | Essential job |
-|---|---|
-| Sarvam 105B via Token Factory | Personalized curriculum and native-language mentor |
-| Saaras v4 | Transcribe spoken questions |
-| Bulbul v4 Flash | Speak step instructions and mentor replies |
-| Token Factory Gemma 4 | Describe observable photographic evidence |
-| Clef | Classify photo evidence against a visible rubric |
-| Sarvam Prism | Evaluate conceptual teach-back (not practical safety) |
-| Dictate | Turn a spoken explanation into editable text |
-| Mayura | Translate the current instruction during practice |
-| Document AI | Import written recipes/manuals as contextual source text |
-
-Document AI is a document parser, not a general-purpose visual inspection model. Real-world photos are processed by the multimodal models served via Sarvam Token Factory. All provider APIs use the same Sarvam key. Distinct product eligibility is determined by hackathon organizers, not by the number of model IDs.
-
-```
-Learner → Next.js Learning Room → /api/[action] (Node runtime)
-                                    │
-                 ┌──────────────────┴─────────────────┐
-           Speech APIs                      Token Factory / Doc AI
-         Saaras · Bulbul                 105B · Gemma · Clef · Prism
-           · Dictate                           Mayura · Document AI
-                                    │
-                            Coaching + practice evidence
-                                    │
-                          Local learning journal
-```
-
-## Deploy on Vercel
-
-Import the GitHub repository as a Next.js project. Use Node 22+ and set `SARVAM_API_KEY` in the deployment project's server-side environment variables; do not prefix it with `NEXT_PUBLIC_`. Optional `MAX_API_CALLS` caps requests per running instance. The app uses Node API routes with a 60-second max duration. Device photos are resized to 1024px and compressed before upload; voice clips are limited to 15 seconds.
-
-Serverless instance caps are not a distributed quota or abuse prevention system. Monitor usage and enforce a deployment-level budget and rate limit before sharing widely. Actual selected platform limits must be verified at deployment.
-
-## Privacy and safety
-
-- No account or database. Progress and feedback persist locally in the browser. Uploaded photo bytes aren't retained in the journal.
-- Submitted text, audio, and photos are sent to Sarvam for processing. Avoid sensitive data.
-- Images provide visible evidence only: temperature, taste, torque, hidden defects, electrical state and safety cannot be certified from images.
-- The first release is limited to low-risk projects. Physical completion is explicitly self-reported; no AI certification is issued.
-- Ten Indian languages plus English are selectable; live model and voice support across all ten must be verified before claiming language points.
-- No fake AI, fake certificate or fake demo points.
-
-## Current status
-
-Implemented an outcome-first apprenticeship workspace, personal curriculum preview, multi-project persistence, voice/photo coaching, adaptive retry exercises, separate conceptual and visual evidence, and a learning journal. Thirteen automated tests and the production build pass. Desktop and mobile browser smoke tests cover practice, workspace persistence, and a mocked retry response. **Live provider calls, physical-device validation, and deployment remain pending.**
-
-## Official Sarvam references
-
-- https://docs.sarvam.ai/api/token-factory/chat-completions
-- https://docs.sarvam.ai/api/token-factory/models/gemma-4-31b
-- https://docs.sarvam.ai/api/token-factory/models/clef
-- https://docs.sarvam.ai/api/token-factory/decisions-api
-- https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/overview
-- https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/rest-api
-- https://docs.sarvam.ai/api-reference/dictate/clip
-- https://docs.sarvam.ai/doc-ai/parse/overview
+Built for the Sarvam Year-End Hackathon · Learn a New Skill.

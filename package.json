@@ -1,1 +1,35 @@
-{"name":"shagird","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"dev":"next dev","build":"next build","start":"next start","test":"node --test"},"dependencies":{"next":"15.5.31","react":"19.2.3","react-dom":"19.2.3"}}
+{
+  "name": "shagird",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "seed": "node --env-file-if-exists=.env.local --import tsx scripts/seed.ts"
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.5.4",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "espeak-ng": "^1.0.2",
+    "lucide-react": "^1.96.0",
+    "next": "15.5.31",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
