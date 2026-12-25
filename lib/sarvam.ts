@@ -55,15 +55,24 @@ export function createSarvam(options: {
   }
 
   async function curriculum(goal: string, language: Language, context: Record<string,string> = {}): Promise<Skill> {
+    for(let attempt=0;attempt<2;attempt++) {
+    try {
     const raw = await chat([{ role:'system', content:safety +
       ' Design a low-risk practical apprenticeship with 3–7 progressive steps. Return JSON with title, description, duration, materials (array of strings), reflection, reflectionExample, steps (array of objects title,instruction,criterion,question,exampleReply,exampleFeedback). Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Write all user-facing fields in the requested language.' },
-      {role:'user',content:JSON.stringify({goal,language:languages[language],context})}],MODELS.chat,true,3500);
+      {role:'user',content:JSON.stringify({goal,language:languages[language],context, ...(attempt ? {repair:'Return a complete JSON object with exactly 3 to 5 steps and every required field non-empty. Keep instructions concise.'}: {})})}],MODELS.chat,true,4500);
     const p=jsonObject(raw);
     if(p.refused)throw new SarvamError('Choose a low-risk practical skill.',400);
     if(!Array.isArray(p.steps)||p.steps.length<3||p.steps.length>7)throw new SarvamError('Incomplete curriculum.');
+    if(p.steps.some(x=>!x||typeof x!=='object'||Array.isArray(x)))throw new SarvamError('Invalid curriculum step.');
     const steps=p.steps.map((x:Record<string,unknown>)=>({title:clean(x.title,160),instruction:clean(x.instruction,1000),criterion:clean(x.criterion,500),question:clean(x.question,300),exampleReply:clean(x.exampleReply,350),exampleFeedback:clean(x.exampleFeedback,350)}));
-    if(steps.some(s=>!s.title||!s.instruction||!s.criterion))throw new SarvamError('Incomplete step instructions.');
+    if(steps.some(s=>!s.title||!s.instruction||!s.criterion||!s.question||!s.exampleReply||!s.exampleFeedback))throw new SarvamError('Incomplete step instructions.');
+    if(!clean(p.reflection)||!clean(p.reflectionExample))throw new SarvamError('Incomplete curriculum reflection.');
     return {id:'custom',language,provenance:'generated',title:clean(p.title,160)||goal,description:clean(p.description,500),duration:clean(p.duration,80),materials:Array.isArray(p.materials)?p.materials.map(x=>clean(x,100)).filter(Boolean).slice(0,12):[],steps,reflection:clean(p.reflection,400),reflectionExample:clean(p.reflectionExample,500)};
+    } catch(e) {
+      if(attempt===1||!(e instanceof SarvamError)||e.status!==502||! /^(Incomplete|Invalid curriculum step|The mentor returned an unreadable response|The mentor returned no answer)/.test(e.message))throw e;
+    }
+    }
+    throw new SarvamError('Unable to generate a complete curriculum. Try again.');
   }
 
   async function coach(step: Step, question: string, language: Language, previous: string = '') {
