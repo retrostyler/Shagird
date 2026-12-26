@@ -144,3 +144,17 @@ Tests cover all 33 localized lessons, session progress, offline-vs-live evidence
 See [DEMO.md](DEMO.md) for the 90-second video script and recommended real-photo test.
 
 Built for the Sarvam Year-End Hackathon · Learn a New Skill.
+
+## V4 personal workspace and accounts
+
+Shagird now supports optional Firebase Authentication (email/password, email verification, password reset) and Firestore learning records. The guest flow remains fully local; explicit DEMO_MODE disables cloud accounts and Sarvam network requests. No Supabase instance is required.
+
+1. Create a **dedicated Firebase project**, not a project used by another app.
+2. Enable Email/Password under Authentication → Sign-in method. Configure verification/reset email templates and authorized domains.
+3. Create a production-mode Firestore database. Deploy the provided `firestore.rules` to **this dedicated project only**. The browser has no direct Firestore access; the server verifies the session and scopes every document path to the authenticated UID.
+4. Set the four Firebase server environment variables in Vercel or `.env.local`: `FIREBASE_API_KEY` (Firebase web API key), `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (service account credential; preserve newlines or escaped newlines). Never commit service credentials. Use a dedicated service account with only required Firebase Auth and Firestore permissions.
+5. Set `DEMO_MODE=false` and your existing Sarvam key. Sign up, verify the email, sign in, practice, reload, and confirm the journal survives logout/login. Test a second account to confirm isolation.
+
+The remembered session is an HttpOnly, SameSite=Lax cookie with Secure enabled in production; “Keep me signed in” lasts up to 14 days. Passwords are never saved by Shagird. Records contain plan, questions, feedback and reflections, not raw photos/audio. Guest records are separate from signed-in records and are not automatically transferred. The server displays the 100 most recently updated records per user. For a failed sync, the UI offers retry; avoid closing until saved. Cross-device concurrent changes to the same session currently use last-write-wins.
+
+Interactive plan generation asks for clarification when the goal is broad, then previews the material list and step sequence before creating the learning session. The Sarvam planner uses the existing model adapter and prompt caching, rather than a second planning provider. The system does not present configured model status as proof that a provider call succeeded.

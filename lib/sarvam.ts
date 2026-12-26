@@ -1,4 +1,4 @@
-import { languages, type Language, type Skill, type Step, type Feedback, type Reflection } from './types';
+import { languages, type Language, type Skill, type Step, type Feedback, type Reflection, type Plan } from './types';
 
 export const MODELS = {
   chat: 'sarvam-105b', speech: 'saaras:v4',
@@ -58,19 +58,20 @@ export function createSarvam(options: {
     return value;
   }
 
-  async function curriculum(goal: string, language: Language, context: Record<string,string> = {}, scope?:string): Promise<Skill> {
+  async function plan(goal: string, language: Language, context: Record<string,string> = {}, scope?:string, interactive=true): Promise<Plan> {
     for (let attempt = 0; attempt < 2; attempt++) {
     try {
     const raw = await chat([{ role:'system', content:safety +
-      ' Design a low-risk practical apprenticeship with exactly 4 progressive steps. Use the exact top-level keys specified below; never nest the curriculum. Return JSON with title, description, duration, materials (array of strings), reflection, steps (array of objects title,instruction,criterion,question). Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Keep step titles under 8 words, instructions under 65 words, criteria under 30 words, and questions concise. Write all user-facing fields in the requested language.' },
-      {role:'user',content:JSON.stringify({goal,language:languages[language],context, repair: attempt ? 'Previous output was invalid. Return a complete JSON object with exactly four steps and all required fields.' : undefined})}],MODELS.chat,true,4200,'curriculum',scope);
+      (interactive?' If the goal is vague, aspirational or not actionable, return JSON {"question":"one short clarifying question","suggestions":["three concrete safe practical skills"]} instead of inventing a curriculum. ':' ') + ' Design a low-risk practical apprenticeship with exactly 4 progressive steps. Use the exact top-level keys specified below; never nest the curriculum. Return JSON with title, description, duration, materials (array of strings), reflection, steps (array of objects title,instruction,criterion,question). Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Keep step titles under 8 words, instructions under 65 words, criteria under 30 words, and questions concise. Write all user-facing fields in the requested language.' },
+      {role:'user',content:JSON.stringify({goal,language:languages[language],context, repair: attempt ? 'Previous output was invalid. Return a complete JSON object using the requested schema.' : undefined})}],MODELS.chat,true,4200,'curriculum',scope);
     const p=jsonObject(raw);
     if(p.refused)throw new SarvamError('CUR_003',400);
+    if(interactive&&clean(p.question,400)&&Array.isArray(p.suggestions)){const suggestions=p.suggestions.map(x=>clean(x,150)).filter(Boolean).slice(0,3);if(suggestions.length)return {kind:'clarify',question:clean(p.question,400),suggestions};}
     if(!Array.isArray(p.steps)||p.steps.length<3||p.steps.length>7)throw new SarvamError('CUR_001');
     const steps=p.steps.map((value:unknown)=>{ const x = value && typeof value === 'object' ? value as Record<string,unknown> : {}; return ({title:clean(x.title,160),instruction:clean(x.instruction,1000),criterion:clean(x.criterion,500),question:clean(x.question,300),exampleReply:clean(x.instruction,350),exampleFeedback:clean(x.criterion,350)}); });
     if(steps.some(s=>Object.values(s).some(v=>!v)))throw new SarvamError('CUR_002');
     if(!clean(p.description)||!clean(p.duration)||!clean(p.reflection)||!Array.isArray(p.materials)||!p.materials.some(x=>clean(x,100)))throw new SarvamError('CUR_001');
-    return {id:'custom',language,provenance:'generated',title:clean(p.title,160)||goal,description:clean(p.description,500),duration:clean(p.duration,80),materials:Array.isArray(p.materials)?p.materials.map(x=>clean(x,100)).filter(Boolean).slice(0,12):[],steps,reflection:clean(p.reflection,400),reflectionExample:clean(p.reflection,400)};
+    return {kind:'ready',skill:{id:'custom',language,provenance:'generated',title:clean(p.title,160)||goal,description:clean(p.description,500),duration:clean(p.duration,80),materials:Array.isArray(p.materials)?p.materials.map(x=>clean(x,100)).filter(Boolean).slice(0,12):[],steps,reflection:clean(p.reflection,400),reflectionExample:clean(p.reflection,400)}};
     } catch (error) {
       if (!(error instanceof SarvamError) || !['CUR_001','CUR_002','API_004','API_005','API_008'].includes(error.code)) throw error;
       if(attempt===1)throw new SarvamError('CUR_001');
@@ -78,6 +79,8 @@ export function createSarvam(options: {
     }
     throw new SarvamError('CUR_001');
   }
+
+  async function curriculum(goal:string,language:Language,context:Record<string,string>={},scope?:string):Promise<Skill>{const result=await plan(goal,language,context,scope,false);if(result.kind==='ready')return result.skill;throw new SarvamError('CUR_001');}
 
   async function coach(step: Step, question: string, language: Language, previous: string = '', scope?:string) {
     const answer=await chat([{role:'system',content:safety+' Answer the practical question in no more than 3 short sentences. Give one concrete next action.'},{role:'user',content:JSON.stringify({language:languages[language],lesson:{title:step.title,instruction:step.instruction,criterion:step.criterion}})},{role:'user',content:JSON.stringify({previous,question})}],MODELS.chat,false,300,'coach',scope);
@@ -131,5 +134,5 @@ export function createSarvam(options: {
     if(!translated)throw new SarvamError('LANG_001');
     return translated;
   }
-  return {curriculum,coach,transcribe,speak,vision,reflect,translate};
+  return {plan,curriculum,coach,transcribe,speak,vision,reflect,translate};
 }

@@ -1,0 +1,7 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Shagird's server exclusively verifies Firebase session cookies and uses UID-scoped queries.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

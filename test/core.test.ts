@@ -73,3 +73,13 @@ test('live failure is never silently converted to a fabricated mentor reply',asy
   assert.equal(res.status,503);assert.equal(body.ok,false);assert.equal(body.code,'API_001');
  }finally{if(oldKey===undefined)delete process.env.SARVAM_API_KEY;else process.env.SARVAM_API_KEY=oldKey;if(oldDemo===undefined)delete process.env.DEMO_MODE;else process.env.DEMO_MODE=oldDemo;}
 });
+test('interactive planner clarifies an aspirational goal without inventing steps',async()=>{
+ let calls=0;
+ const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{calls++;const payload=JSON.parse(String(init?.body));assert.match(payload.messages[0].content,/vague, aspirational/);return Response.json({choices:[{message:{content:JSON.stringify({question:'What practical skill would you enjoy?',suggestions:['Grow herbs','Fold paper','Cook a meal']})}}]})}});
+ const result=await adapter.plan('Discover a new way to live','en-IN');assert.equal(result.kind,'clarify');assert.equal(calls,1);
+});
+test('interactive planner previews a valid skill without starting a session',async()=>{
+ const adapter=createSarvam({key:'test',fetcher:async()=>Response.json({choices:[{message:{content:JSON.stringify(chai)}}]})});
+ const result=await adapter.plan('Make chai','en-IN');assert.equal(result.kind,'ready');if(result.kind==='ready')assert.equal(result.skill.steps.length,5);
+});
+test('workspace rejects malformed nested personal records',()=>{const a=makeSession(chai);assert.equal(getWorkspace([{...a,entries:a.entries.map(e=>({...e,reviews:[{}]}))}]).length,0);assert.equal(getWorkspace([a]).length,1)});

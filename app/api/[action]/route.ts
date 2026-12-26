@@ -64,6 +64,8 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   const goal=text(d.goal,180);
   if(demo())return error('CUR_004',503);
   const ctx:Record<string,string>={};for(const k of ['experience','tools','time'])if(typeof d.context?.[k]==='string')ctx[k]=d.context[k].slice(0,350);
+  const interactive=d.interactive===true;
+  if(interactive){const generated=await privateCache.get(key('plan',{goal,language,ctx}),()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam 105B',generated.hit);}
   const generated=await privateCache.get(key('curriculum',{goal,language,ctx}),()=>sarvam.curriculum(goal,language,ctx,scope));
   return response(generated.data,false,'Sarvam 105B',generated.hit);
  }

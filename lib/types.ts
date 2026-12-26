@@ -15,3 +15,5 @@ export type ApiResult<T> = {ok:true; data:T; cached:boolean; source:string;cache
 export type Attempt = { feedback:Feedback; at:string };
 export type Entry = {practiced:boolean; reviews:Attempt[]; questions:{question:string;answer:string;cached:boolean}[]; note:string};
 export type Session = {id:string;skill:Skill; index:number;entries:Entry[]; started:string;reflectionText:string;reflection?:Reflection;completed:boolean;};
+
+export type Plan = {kind:"ready";skill:Skill}|{kind:"clarify";question:string;suggestions:string[]};
