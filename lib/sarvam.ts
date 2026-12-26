@@ -50,7 +50,29 @@ export function createSarvam(options: {
     try { return await response.json() as T; } catch { throw new SarvamError('API_004'); }
   }
 
-  async function chat(messages: {role:string;content:unknown}[], model: string = MODELS.chat, structured = false, maxTokens = 1000, operation='general', scope?:string) {
+  // Optional models must be verified against the configured provider before enabling.
+  const economy=process.env.SARVAM_ECONOMY_MODEL?.trim();
+  const balanced=process.env.SARVAM_BALANCED_MODEL?.trim();
+  const health=new Map<string,{active:number;latency:number;failures:number;blockedUntil:number}>();
+  function state(model:string){
+    let h=health.get(model);
+    if(!h){h={active:0,latency:0,failures:0,blockedUntil:0};health.set(model,h);}
+    return h;
+  }
+  function candidates(operation:string, model:string, messages:{role:string;content:unknown}[]){
+    if(model!==MODELS.chat || operation!=='coach')return [model];
+    const last=JSON.stringify(messages[messages.length-1]?.content??'');
+    // Only short, low-risk follow-ups qualify for cheaper models.
+    if(last.length>500 || /danger|injur|electric|chemical|fire|medical|burn|poison|voltage|safety/i.test(last))return [model];
+    const options=[...new Set([economy,balanced,model].filter((m):m is string=>!!m))];
+    const available=options.filter(m=>state(m).blockedUntil<=now());
+    return available.sort((a,b)=>{
+      const score=(m:string)=>options.indexOf(m)*2+state(m).active*2+Math.min(state(m).latency/5000,3)+state(m).failures*2;
+      return score(a)-score(b);
+    }).concat(available.length?[]:[model]).slice(0,2);
+  }
+
+  async function chatOnce(messages: {role:string;content:unknown}[], model: string = MODELS.chat, structured = false, maxTokens = 1000, operation='general', scope?:string) {
     const started=performance.now();
     const result = await request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
       model, messages, temperature: 0.2, max_tokens: maxTokens,
@@ -62,6 +84,28 @@ export function createSarvam(options: {
     const value = clean(result?.choices?.[0]?.message?.content, 24000);
     if (!value) throw new SarvamError('API_005');
     return value;
+  }
+
+  async function chat(messages:{role:string;content:unknown}[],model:string=MODELS.chat,structured=false,maxTokens=1000,operation='general',scope?:string){
+    const models=candidates(operation,model,messages);
+    for(let i=0;i<models.length;i++){
+      const selected=models[i],h=state(selected),start=now();
+      h.active++;
+      try{
+        const value=await chatOnce(messages,selected,structured,maxTokens,operation,scope);
+        h.failures=0;h.blockedUntil=0;
+        return value;
+      }catch(error){
+        if(!(error instanceof SarvamError))throw error;
+        const retryable=['API_003','API_004','API_005','API_006','API_008','API_009'].includes(error.code);
+        if(retryable){h.failures++;if(h.failures>=2)h.blockedUntil=now()+60_000;}
+        if(!retryable||i===models.length-1)throw error;
+      }finally{
+        h.active--;const elapsed=Math.max(0,now()-start);
+        h.latency=h.latency?0.8*h.latency+0.2*elapsed:elapsed;
+      }
+    }
+    throw new SarvamError('API_006');
   }
 
   async function plan(goal: string, language: Language, context: Record<string,string> = {}, scope?:string, interactive=true): Promise<Plan> {
