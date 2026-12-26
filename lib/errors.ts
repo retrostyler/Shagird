@@ -11,6 +11,7 @@ export const errors = {
  API_005:'The mentor returned no answer. Please try again.',
  API_006:'The mentor service is temporarily unavailable.',
  API_007:'The mentor service could not authenticate.',
+ API_009:'The AI request was rejected. Try again or use a practice lesson.',
  API_008:'The mentor returned a truncated response.',
  STT_001:'No speech detected. Try again or type.',
  TTS_001:'No audio returned. Read the written instruction or try again.',
