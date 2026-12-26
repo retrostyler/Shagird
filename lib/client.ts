@@ -1,7 +1,11 @@
 import type {ApiResult} from './types';
 export async function api<T>(path:string,data:unknown):Promise<Extract<ApiResult<T>,{ok:true}>>{
- const form=data instanceof FormData;const r=await fetch('/api/'+path,{method:'POST',headers:form?{}:{'Content-Type':'application/json'},body:form?data:JSON.stringify(data)});
- const result=await r.json() as ApiResult<T>;if(!result.ok)throw Error(result.error);return result;
+ const form=data instanceof FormData; let r:Response;
+ try{r=await fetch('/api/'+path,{method:'POST',headers:form?{}:{'Content-Type':'application/json'},body:form?data:JSON.stringify(data),signal:AbortSignal.timeout(60000)});}catch{throw Error('Connection interrupted. Try again. [SYS_001]');}
+ let result:ApiResult<T>;try{result=await r.json() as ApiResult<T>;}catch{throw Error('The service did not respond. Try again. [SYS_002]');}
+ if(!result.ok)throw Error(result.error+(result.code?' ['+result.code+']':''));
+ if(!r.ok||!result.data)throw Error('The service did not respond. Try again. [SYS_002]');
+ return result;
 }
 export async function compressPhoto(file:File):Promise<File>{
  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024)throw Error('Choose a JPEG, PNG or WebP photo under 20 MB.');

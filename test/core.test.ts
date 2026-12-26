@@ -22,3 +22,37 @@ test('offline speech generates actual local WAV',async()=>{const a=await offline
 test('adapter uses correct paths and server subscription key',async()=>{const requests:{url:string,body:any}[]=[];const adapter=createSarvam({key:'test',fetcher:async(input,init)=>{assert.equal(new Headers(init?.headers).get('api-subscription-key'),'test');const url=String(input),body=init?.body instanceof FormData?init.body:JSON.parse(String(init?.body));requests.push({url,body});return Response.json(url.endsWith('/translate')?{translated_text:'नमस्ते'}:url.endsWith('/speech-to-text')?{transcript:'Hello'}:url.endsWith('/text-to-speech')?{audios:['aGVsbG8=']}:{choices:[{message:{content:'Answer'}}]});}});await adapter.translate('Hello','hi-IN');await adapter.transcribe(new File(['abc'],'test.wav',{type:'audio/wav'}),'en-IN');await adapter.speak('Hello','en-IN');await adapter.coach(step,'Why?','en-IN');assert.deepEqual(requests.map(r=>new URL(r.url).pathname),['/translate','/speech-to-text','/text-to-speech','/v2/chat/completions']);assert.equal(requests[0].body.model,MODELS.translate);assert.equal(requests[1].body.get('model'),MODELS.speech);assert.equal(requests[2].body.model,MODELS.voice);assert.equal(requests[3].body.model,MODELS.chat);});
 test('vision sends the image and criteria, then grounds feedback in observations',async()=>{let i=0;const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{const data=JSON.parse(String(init?.body));if(i++===0){assert.equal(data.model,MODELS.vision);assert.match(JSON.stringify(data),/Explicit success criteria/);assert.match(JSON.stringify(data),/data:image\/jpeg;base64/);return Response.json({choices:[{message:{content:'Blurry photo; ginger not identifiable.'}}]});}assert.match(JSON.stringify(data),/Blurry photo/);return Response.json({choices:[{message:{content:JSON.stringify({status:'retake',observation:'The image is blurry.',feedback:'Retake in better light.'})}}]});}});const a=await adapter.vision(new File(['image'],'photo.jpg',{type:'image/jpeg'}),step,'en-IN');assert.equal(a.status,'retake');assert.equal(i,2);});
 test('malformed route requests fail safely',async()=>{assert.equal((await post('coach',{language:'xx',step,question:'hi'})).status,400);assert.equal((await post('speak',{language:'en-IN',text:''})).status,400);});
+
+test('curriculum repairs incomplete steps and disables default reasoning',async()=>{
+ let requests=0;
+ const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
+  const body=JSON.parse(String(init?.body));assert.equal(body.reasoning_effort,null);requests++;
+  const value=requests===1?{steps:[null]}:{...chai,steps:chai.steps.slice(0,4)};
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]});
+ }});
+ const result=await adapter.curriculum('Make tea','en-IN');
+ assert.equal(requests,2);assert.equal(result.steps.length,4);assert.ok(result.reflection);
+});
+test('curriculum rejects missing follow-up or reflection fields after bounded retry',async()=>{
+ let requests=0;
+ const adapter=createSarvam({key:'test',fetcher:async()=>{requests++;
+  return Response.json({choices:[{message:{content:JSON.stringify({...chai,steps:chai.steps.map(s=>({...s,question:''}))})}}]});
+ }});
+ await assert.rejects(adapter.curriculum('Make tea','en-IN'),{code:'CUR_001'});
+ assert.equal(requests,2);
+});
+test('unsafe curriculum refusal never retries or returns fabricated lesson',async()=>{
+ let requests=0;
+ const adapter=createSarvam({key:'test',fetcher:async()=>{requests++;return Response.json({choices:[{message:{content:'{"refused":true}'}}]});}});
+ await assert.rejects(adapter.curriculum('Unsafe example','en-IN'),{code:'CUR_003',status:400});
+ assert.equal(requests,1);
+});
+test('truncated chat content triggers bounded curriculum recovery',async()=>{
+ let requests=0;
+ const adapter=createSarvam({key:'test',fetcher:async()=>{requests++;return Response.json({choices:[{finish_reason:'length',message:{content:'{"steps":'}}]});}});
+ await assert.rejects(adapter.curriculum('Make tea','en-IN'),{code:'CUR_001'});assert.equal(requests,2);
+});
+test('API errors provide stable codes without exposing secrets',async()=>{
+ const r=await post('speak',{language:'invalid',text:'hi'});assert.equal(r.status,400);
+ const data=await r.json();assert.equal(data.code,'REQ_002');assert.equal(data.ok,false);
+});

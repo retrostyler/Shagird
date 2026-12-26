@@ -87,6 +87,27 @@ npm run seed
 
 The script saves after each pair, skips completed pairs, supports `--force`, and uses the same centralized adapter. Review generated language quality and commit `lib/mayura.generated.json`. A key stored exclusively in a deployed Vercel environment is not accessible to the local generator.
 
+## Error catalogue
+
+Errors returned by API routes include a stable `code` and readable `error` string. The UI preserves the current lesson and displays the reference code. Provider failures on coach, voice, photo and reflection can return explicitly cached examples; custom curriculum failures never substitute a different skill or pretend to succeed. Server logs contain only category and status, not API keys or learner inputs.
+
+| Codes | Meaning / recovery |
+| --- | --- |
+| CUR_001 / CUR_002 | Malformed curriculum / incomplete step. One automatic repair attempt, then retry or select a starter skill. |
+| CUR_003 / CUR_004 | Unsafe skill / live generation unavailable. Choose a low-risk workshop task. |
+| API_001 / API_007 | Missing configuration / provider authentication. Administrator checks server credentials. |
+| API_002 / API_003 / API_006 | Request limit / timeout / provider unavailable. Wait or use clearly marked cached guidance. |
+| API_004 / API_005 / API_008 | Invalid response / empty answer / truncated output. Regenerate within the bounded retry policy. |
+| STT_001 / TTS_001 | Missing transcript / audio. Record again, type, or read the text. |
+| VIS_001 / REF_001 / LANG_001 | Incomplete photo, reflection, or translation result. Retry the relevant action. |
+| REQ_001 / REQ_002 / REQ_003 | Invalid text, language, or step/skill. Correct input or restart the lesson. |
+| REQ_004 / REQ_005 / REQ_006 | Unsupported upload, excess size, or unknown route. Select a valid smaller file or action. |
+| SYS_001 / SYS_002 | Connection interruption / unexpected failure. Retry without losing practice progress. |
+
+Model reasoning is disabled for short teaching and structured output calls to avoid consuming the generation budget before the JSON is produced. Curriculum generation validates every required step and reflection field before entering the learning room.
+
+Provider contracts: [Chat completions](https://docs.sarvam.ai/api/token-factory/chat-completions), [Saaras REST](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api), [Bulbul](https://docs.sarvam.ai/api/api-guides-tutorials/models/bulbul), [Token Factory image-capable models](https://docs.sarvam.ai/api/token-factory).
+
 ## Validation
 
 ```bash
