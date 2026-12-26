@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createPrivateCache,promptKey,validScope} from '../lib/cache';
+import {createPrivateCache,getTiered,promptKey,validScope} from '../lib/cache';
 import {createSarvam,MODELS} from '../lib/sarvam';
 import {getSkill} from '../lib/skills';
 const scope='12345678-1234-4234-8234-123456789abc',other='22345678-1234-4234-8234-123456789abc';
@@ -56,4 +56,24 @@ test('Sarvam uses stable operation cache keys and Gemma-only session affinity',a
 test('live provider MP3 uses the expected explicit codec',async()=>{
  const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{assert.equal(JSON.parse(String(init?.body)).output_audio_codec,'mp3');return Response.json({audios:['aGVsbG8=']});}});
  assert.equal((await adapter.speak('Hello','en-IN')).mime,'audio/mpeg');
+});
+
+test('canonical cache keys ignore property ordering but preserve inputs and accounts',()=>{
+ assert.equal(promptKey(scope,'plan',{goal:'Tea',ctx:{time:'20',tools:'cup'}}),promptKey(scope,'plan',{ctx:{tools:'cup',time:'20'},goal:'Tea'}));
+ assert.notEqual(promptKey(scope,'plan',{goal:'Tea'}),promptKey(other,'plan',{goal:'Tea'}));
+});
+test('persistent cache hit avoids a model call; downstream failures fall back safely',async()=>{
+ const warm=createPrivateCache();let calls=0,writes=0;
+ const load=async()=>{calls++;return {answer:'model'}};
+ const hit=await getTiered(warm,'persistent',load,{read:async()=>({answer:'saved'}),write:()=>{writes++}});
+ assert.equal(hit.hit,true);assert.equal(hit.data.answer,'saved');assert.equal(calls,0);assert.equal(writes,0);
+ const miss=await getTiered(warm,'fallback',load,{read:async()=>{throw Error('database down')},write:()=>{writes++;throw Error('write failed')}});
+ assert.equal(miss.data.answer,'model');assert.equal(calls,1);assert.equal(writes,1);
+ assert.equal((await getTiered(warm,'fallback',load)).hit,true);assert.equal(calls,1);
+});
+test('provider call budget resets after an hour rather than permanently disabling an instance',async()=>{
+ let now=0,calls=0;
+ const adapter=createSarvam({key:'test',maxCalls:1,now:()=>now,fetcher:async()=>{calls++;return Response.json({audios:['aGVsbG8=']})}});
+ await adapter.speak('Hello','en-IN');await assert.rejects(adapter.speak('Again','en-IN'),{code:'API_002'});assert.equal(calls,1);
+ now=3600000;await adapter.speak('Again','en-IN');assert.equal(calls,2);
 });

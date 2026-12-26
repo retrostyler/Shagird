@@ -1,7 +1,11 @@
+import {after} from 'next/server';
+import {createHash} from 'node:crypto';
+import {accountIdentity,accountsConfigured} from '../../../lib/account';
+import {getCachedResponse,putCachedResponse} from '../../../lib/db';
 import { createSarvam, SarvamError } from '../../../lib/sarvam';
 import { getSkill,seedIds,listSkills } from '../../../lib/skills';
 import { demoCoach,demoCurriculum,demoPhoto,demoReflection,demoTranscript,offlineSpeak } from '../../../lib/demo';
-import { createPrivateCache, promptKey, validScope } from '../../../lib/cache';
+import { createPrivateCache, getTiered, promptKey, validScope } from '../../../lib/cache';
 import { errors, classify, type ErrorCode } from '../../../lib/errors';
 import { languages,type Language,type SkillId,type Step,type Skill } from '../../../lib/types';
 export const runtime='nodejs';
@@ -18,6 +22,17 @@ function lang(v:unknown):Language{if(typeof v!=='string'||!Object.hasOwn(languag
 function id(v:unknown):SkillId|undefined{return typeof v==='string'&&seedIds.includes(v as SkillId)?v as SkillId:undefined;}
 function step(v:unknown):Step{if(!v||typeof v!=='object')throw new SarvamError('REQ_003',400);const x=v as Record<string,unknown>;return {title:text(x.title,160),instruction:text(x.instruction,1000),criterion:text(x.criterion,500),question:text(x.question,300),exampleReply:text(x.exampleReply,1000),exampleFeedback:text(x.exampleFeedback,1000)};}
 function skill(v:unknown):Skill{if(!v||typeof v!=='object')throw new SarvamError('REQ_003',400);const x=v as Skill;if(!Array.isArray(x.steps)||x.steps.length<3||x.steps.length>7)throw new SarvamError('REQ_003',400);return {...x,id:text(x.id,80),title:text(x.title,160),language:lang(x.language),reflection:text(x.reflection,400),reflectionExample:text(x.reflectionExample,700),steps:x.steps.map(step)};}
+async function textResult<T>(scope:string|undefined,operation:string,input:unknown,load:()=>Promise<T>){
+ // Text cache is durable only for verified accounts. Anonymous requests stay in warm memory.
+ let owner:string|undefined;
+ if(accountsConfigured())try{owner=(await accountIdentity())?.uid}catch{/* cache failure cannot block teaching */}
+ const cacheKey=owner?promptKey('account:'+owner,operation,input):scope?promptKey(scope,operation,input):undefined;
+ const persistent=owner&&cacheKey?{
+  read:()=>getCachedResponse<T>(owner!,cacheKey),
+  write:(data:T)=>after(async()=>{try{await putCachedResponse(owner!,cacheKey,data)}catch{/* optional cache */}})
+ }:undefined;
+ return getTiered(privateCache,cacheKey,load,persistent);
+}
 async function local<T>(live:()=>Promise<T>,cached:()=>T|Promise<T>,source:string,cacheSource='Demo guidance',key?:string,allowOfflineFallback=false){
  if(demo()){const result=await privateCache.get(key?'offline:'+key:undefined,async()=>cached());return response(result.data,true,cacheSource,result.hit);}
  try{
@@ -52,10 +67,12 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   const upload=file as File;
   if(action==='vision'){
    if(!['image/jpeg','image/png','image/webp'].includes(upload.type))return error('REQ_004');
-   return await local(()=>sarvam.vision(upload,s,language,scope),()=>demoPhoto(s,language),'Token Factory Vision + 105B');
+   const digest=scope?createHash('sha256').update(Buffer.from(await upload.arrayBuffer())).digest('hex'):undefined;
+   return await local(()=>sarvam.vision(upload,s,language,scope),()=>demoPhoto(s,language),'Token Factory Vision + 105B','Demo guidance',digest?key('vision',{digest,language,title:s.title,criterion:s.criterion}):undefined);
   }
   if(!/^(audio\/|video\/webm|video\/mp4)/.test(upload.type))return error('REQ_004');
-  return await local(()=>sarvam.transcribe(upload,language),()=>demoTranscript(s),'Saaras','Sample transcript');
+  const digest=scope?createHash('sha256').update(Buffer.from(await upload.arrayBuffer())).digest('hex'):undefined;
+  return await local(()=>sarvam.transcribe(upload,language),()=>demoTranscript(s),'Saaras','Sample transcript',digest?key('transcribe',{digest,language,step:demo()?s.title:undefined}):undefined);
  }
  const d=await req.json(),language=lang(d.language);
  if(action==='curriculum'){
@@ -65,13 +82,13 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   if(demo())return error('CUR_004',503);
   const ctx:Record<string,string>={};for(const k of ['experience','tools','time'])if(typeof d.context?.[k]==='string')ctx[k]=d.context[k].slice(0,350);
   const interactive=d.interactive===true;
-  if(interactive){const generated=await privateCache.get(key('plan',{goal,language,ctx}),()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam 105B',generated.hit);}
-  const generated=await privateCache.get(key('curriculum',{goal,language,ctx}),()=>sarvam.curriculum(goal,language,ctx,scope));
+  if(interactive){const generated=await textResult(scope,'plan',{goal,language,ctx},()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam 105B',generated.hit);}
+  const generated=await textResult(scope,'curriculum',{goal,language,ctx},()=>sarvam.curriculum(goal,language,ctx,scope));
   return response(generated.data,false,'Sarvam 105B',generated.hit);
  }
- if(action==='coach'){const s=step(d.step),q=text(d.question),previous=typeof d.previous==='string'?d.previous.slice(0,1500):'';return await local(()=>sarvam.coach(s,q,language,previous,scope),()=>demoCoach(s),'Sarvam 105B','Demo guidance',key('coach',{s,q,language,previous}));}
+ if(action==='coach'){const s=step(d.step),q=text(d.question),previous=typeof d.previous==='string'?d.previous.slice(0,1500):'';if(demo())return await local(()=>sarvam.coach(s,q,language,previous,scope),()=>demoCoach(s),'Sarvam 105B','Demo guidance',key('coach',{s,q,language,previous}));const result=await textResult(scope,'coach',{title:s.title,instruction:s.instruction,criterion:s.criterion,q,language,previous},()=>sarvam.coach(s,q,language,previous,scope));return response(result.data,false,'Sarvam 105B',result.hit);}
  if(action==='speak'){const t=text(d.text,1500);return await local(()=>sarvam.speak(t,language),()=>offlineSpeak(t,language),'Bulbul','Offline synthesized voice',key('speak',{t,language}),true);}
- if(action==='reflect'){const s=skill(d.skill),a=text(d.answer);return await local(()=>sarvam.reflect(s,a,scope),()=>demoReflection(s),'Sarvam 105B','Demo reflection',key('reflect',{title:s.title,question:s.reflection,language:s.language,a}));}
+ if(action==='reflect'){const s=skill(d.skill),a=text(d.answer);if(demo())return await local(()=>sarvam.reflect(s,a,scope),()=>demoReflection(s),'Sarvam 105B','Demo reflection',key('reflect',{title:s.title,question:s.reflection,language:s.language,a}));const result=await textResult(scope,'reflect',{title:s.title,question:s.reflection,language:s.language,a},()=>sarvam.reflect(s,a,scope));return response(result.data,false,'Sarvam 105B',result.hit);}
  return error('REQ_006',404);
  }catch(e){const failure=e instanceof SyntaxError?new SarvamError('REQ_003',400):classify(e);console.warn('shagird_request_failed',{code:failure.code,status:failure.status});return error(failure.code,failure.status);}
 }

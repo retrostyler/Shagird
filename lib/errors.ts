@@ -1,9 +1,9 @@
 // Stable public codes; never expose provider bodies, keys or learner inputs.
 export const errors = {
- CUR_001:'The curriculum was incomplete. Try generating it again or choose a workshop project.',
- CUR_002:'A lesson step was incomplete. Try generating the curriculum again.',
+ CUR_001:'Your ustaad could not prepare a complete plan. Try a more specific practical goal.',
+ CUR_002:'A lesson step could not be prepared. Try a more specific goal.',
  CUR_003:'Choose a low-risk practical skill.',
- CUR_004:'Custom paths require a live connection. Choose a workshop project.',
+ CUR_004:'Custom paths need a live connection. Try offline practice instead.',
  API_001:'The mentor service is not configured.',
  API_002:'The mentor service is busy. Please wait and try again.',
  API_003:'The mentor connection timed out. Please try again.',

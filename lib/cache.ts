@@ -1,11 +1,16 @@
 import { createHash } from 'node:crypto';
 
-export const PROMPT_VERSION = 'shagird-v3.1';
+export const PROMPT_VERSION = 'shagird-v5.0';
 export function validScope(value:unknown):string|undefined {
  return typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)?value:undefined;
 }
+export function canonicalInput(value:unknown):unknown {
+ if(Array.isArray(value))return value.map(canonicalInput);
+ if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>[k,canonicalInput(v)]));
+ return value;
+}
 export function promptKey(scope:string, operation:string, input:unknown):string {
- return createHash('sha256').update(JSON.stringify([PROMPT_VERSION,scope,operation,input])).digest('hex');
+ return createHash('sha256').update(JSON.stringify([PROMPT_VERSION,scope,operation,canonicalInput(input)])).digest('hex');
 }
 type Entry={value:unknown;expires:number;bytes:number};
 /** Warm-process cache. No persistence; exact request only, bounded memory and lifetime. */
@@ -35,4 +40,14 @@ export function createPrivateCache({ttlMs=10*60_000,maxEntries=96,maxBytes=12*10
   }finally{pending.delete(key);}
  }
  return {get,stats:()=>({entries:cache.size,bytes,hits,misses,coalesced,pending:pending.size})};
+}
+
+/** Cache only successful exact responses. A persistent-cache outage must not block learning. */
+export async function getTiered<T>(warm:ReturnType<typeof createPrivateCache>,key:string|undefined,load:()=>Promise<T>,persistent?:{read:()=>Promise<T|undefined>;write:(value:T)=>void}){
+ const item=await warm.get(key,async()=>{
+  if(persistent){try{const data=await persistent.read();if(data!==undefined)return {data,persisted:true}}catch{/* cache is optional */}}
+  const data=await load();if(persistent){try{persistent.write(data)}catch{/* cache is optional */}}
+  return {data,persisted:false};
+ });
+ return {data:item.data.data,hit:item.hit||item.data.persisted};
 }
