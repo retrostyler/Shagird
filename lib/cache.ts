@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-export const PROMPT_VERSION = 'shagird-v5.0';
+export const PROMPT_VERSION = 'shagird-v6.0';
 export function validScope(value:unknown):string|undefined {
  return typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)?value:undefined;
 }
@@ -51,3 +51,4 @@ export async function getTiered<T>(warm:ReturnType<typeof createPrivateCache>,ke
  });
  return {data:item.data.data,hit:item.hit||item.data.persisted};
 }
+

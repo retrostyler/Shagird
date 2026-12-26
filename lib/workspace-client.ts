@@ -4,8 +4,8 @@ import type {Account,Workspace} from './account';
 import {resetClientCache} from './client';
 import {getWorkspace,STORAGE_KEY} from './learning';
 import {languages,type Language,type Session} from './types';
-export async function accountRequest<T>(path:string,body?:unknown):Promise<T>{
- const r=await fetch('/api/'+path,{cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
+export async function accountRequest<T>(path:string,body?:unknown,timeout=25000):Promise<T>{
+ const r=await fetch('/api/'+path,{cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(timeout)});
  const x=await r.json();if(!r.ok||!x.ok)throw Error(x.error||'Account service unavailable.');return x.data;
 }
 export function useWorkspace(){
@@ -14,7 +14,7 @@ export function useWorkspace(){
  function guest(){
   let list:Session[]=[];let l:Language='hi-IN';
   try{list=getWorkspace(JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]'));const v=localStorage.getItem('shagird-language');if(v&&Object.hasOwn(languages,v))l=v as Language}catch{}
-  resetClientCache();uid.current=null;setAccount(null);current.current=list;setSessions(list);currentLang.current=l;setLanguageState(l);setSync('local');
+  resetClientCache(true);uid.current=null;setAccount(null);current.current=list;setSessions(list);currentLang.current=l;setLanguageState(l);setSync('local');
  }
  const flush=useCallback(async():Promise<boolean>=>{
   if(running.current)return running.current;
@@ -31,7 +31,7 @@ export function useWorkspace(){
   const w=loaded||await accountRequest<Workspace>('workspace');if(w.account.uid!==a.uid)throw Error('Account changed. Please sign in again.');
   resetClientCache();uid.current=a.uid;setAccount(w.account);current.current=w.sessions;setSessions(w.sessions);currentLang.current=w.language;setLanguageState(w.language);setSync('saved');setProblem('');
  }
- useEffect(()=>{let dispose=false;(async()=>{try{const a=await accountRequest<{account:Account|null;configured:boolean;offline:boolean;workspace?:Workspace}>('account');if(dispose)return;setConfigured(a.configured);setOffline(a.offline!==false);if(a.account)await loadAccount(a.account,a.workspace);else guest()}catch(e){if(!dispose){guest();setProblem((e as Error).message);try{const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(5000)});const status=await r.json();if(!dispose&&status.ok)setOffline(Boolean(status.data.demo))}catch{}}}finally{if(!dispose)setReady(true)}})();return()=>{dispose=true;if(timer.current)clearTimeout(timer.current)}},[]);
+ useEffect(()=>{let dispose=false;(async()=>{try{const a=await accountRequest<{account:Account|null;configured:boolean;offline:boolean;workspace?:Workspace}>('account',undefined,8000);if(dispose)return;setConfigured(a.configured);setOffline(a.offline!==false);if(a.account)await loadAccount(a.account,a.workspace);else guest()}catch(e){if(!dispose){guest();setProblem((e as Error).message);try{const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(5000)});const status=await r.json();if(!dispose&&status.ok)setOffline(Boolean(status.data.demo))}catch{}}}finally{if(!dispose)setReady(true)}})();return()=>{dispose=true;if(timer.current)clearTimeout(timer.current)}},[]);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty.current.size){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[]);
  function storeGuest(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(current.current));localStorage.setItem('shagird-language',currentLang.current)}catch{setProblem('Local storage unavailable; progress is in memory only.')}}
  function change(fn:(old:Session[])=>Session[]){
@@ -43,3 +43,4 @@ export function useWorkspace(){
  async function logout(){if(!await flush())throw Error('Your changes are not saved. Retry sync before signing out.');await accountRequest('account',{action:'logout'});guest()}
  return {account,configured,ready,offline,setOffline,sessions,language,setLanguage,change,sync,problem,flush,login,logout};
 }
+

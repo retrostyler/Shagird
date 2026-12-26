@@ -4,19 +4,34 @@ import {Mic,Square,LoaderCircle} from 'lucide-react';
 import {api} from '../lib/client';
 import type {Language,Step} from '../lib/types';
 import {Button} from './ui/button';
-export default function VoiceMic({language,step,onText,onError,disabled=false,label='Speak',scope}:{language:Language;step:Step;onText:(t:string,cached:boolean)=>void;onError:(t:string)=>void;disabled?:boolean;label?:string;scope?:string}){
- const instance=useRef<{recorder:MediaRecorder;stream:MediaStream;cancelled:boolean}|null>(null),timer=useRef<ReturnType<typeof setInterval>|null>(null),mounted=useRef(false);const [seconds,setSeconds]=useState<number|null>(null),[busy,setBusy]=useState(false);
- useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(timer.current)clearInterval(timer.current);if(instance.current){instance.current.cancelled=true;if(instance.current.recorder.state==='recording')instance.current.recorder.stop();instance.current.stream.getTracks().forEach(t=>t.stop());}}},[]);
+const CHUNK_MS=24000,MAX_MS=5*60_000;
+export default function VoiceMic({language,step,onText,onError,disabled=false,label='Speak',scope,onRecording}:{language:Language;step:Step;onText:(t:string,cached:boolean)=>void;onError:(t:string)=>void;disabled?:boolean;label?:string;scope?:string;onRecording?:(v:boolean)=>void}){
+ const mounted=useRef(false),active=useRef<{stream:MediaStream;recorder:MediaRecorder|null;stop:boolean;cancel:boolean;timer:ReturnType<typeof setTimeout>|null;audio:AudioContext|null;frame:number;start:number;pending:Promise<void>;parts:string[];cached:boolean;error:string}|null>(null);
+ const [seconds,setSeconds]=useState<number|null>(null),[busy,setBusy]=useState(false),[wave,setWave]=useState<number[]>(Array(16).fill(3));
+ function cleanup(a:NonNullable<typeof active.current>){if(a.timer)clearTimeout(a.timer);cancelAnimationFrame(a.frame);a.stream.getTracks().forEach(t=>t.stop());void a.audio?.close().catch(()=>{});}
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;const a=active.current;if(a){a.cancel=true;a.stop=true;cleanup(a);if(a.recorder?.state==='recording')a.recorder.stop()}}},[]);
  async function toggle(){
-  if(instance.current?.recorder.state==='recording'){instance.current.recorder.stop();return;}
-  if(!navigator.mediaDevices?.getUserMedia)return onError('Microphone access requires HTTPS or localhost. You can type instead.');
-  let stream:MediaStream|undefined;
-  try{setBusy(true);stream=await navigator.mediaDevices.getUserMedia({audio:true});if(!mounted.current){stream.getTracks().forEach(t=>t.stop());return;}
-   const recorder=new MediaRecorder(stream,{audioBitsPerSecond:48000}),record={recorder,stream,cancelled:false},chunks:Blob[]=[];instance.current=record;
-   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-   recorder.onstop=async()=>{if(timer.current)clearInterval(timer.current);record.stream.getTracks().forEach(t=>t.stop());instance.current=null;if(record.cancelled||!mounted.current)return;setSeconds(null);setBusy(true);try{const type=recorder.mimeType||'audio/webm',ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';const form=new FormData();form.append('file',new File(chunks,'voice.'+ext,{type}));form.append('language',language);form.append('step',JSON.stringify(step));const d=await api<{text:string}>('transcribe',form,scope);if(mounted.current)onText(d.data.text,d.cached);}catch(e){if(mounted.current)onError((e as Error).message)}finally{if(mounted.current)setBusy(false)}};
-   recorder.start();setBusy(false);setSeconds(15);const start=Date.now();timer.current=setInterval(()=>{const remain=Math.max(0,15-Math.floor((Date.now()-start)/1000));setSeconds(remain);if(remain===0&&recorder.state==='recording')recorder.stop()},200);
-  }catch{stream?.getTracks().forEach(t=>t.stop());setBusy(false);onError('Microphone unavailable. You can type your question.')}
+  const existing=active.current;if(existing){existing.stop=true;if(existing.recorder?.state==='recording')existing.recorder.stop();return}
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)return onError('Microphone unavailable. Type instead.');
+  setBusy(true);let stream:MediaStream|undefined;
+  try{window.dispatchEvent(new Event('shagird-voice-start'));document.querySelectorAll('audio').forEach(el=>el.pause());stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});if(!mounted.current){stream.getTracks().forEach(t=>t.stop());return}
+   const a:NonNullable<typeof active.current>={stream,recorder:null,stop:false,cancel:false,timer:null,audio:null,frame:0,start:Date.now(),pending:Promise.resolve(),parts:[],cached:false,error:''};active.current=a;setSeconds(0);setBusy(false);onRecording?.(true);
+   try{a.audio=new AudioContext();const analyser=a.audio.createAnalyser();analyser.fftSize=256;a.audio.createMediaStreamSource(stream).connect(analyser);const bytes=new Uint8Array(analyser.fftSize);let last=0;
+    const tick=(now:number)=>{if(a.stop||a.cancel)return;if(now-last>90){last=now;analyser.getByteTimeDomainData(bytes);setWave(Array.from({length:16},(_,i)=>Math.max(3,Math.min(28,Math.abs(bytes[i*13]-128)*.75))));setSeconds(Math.floor((Date.now()-a.start)/1000))}a.frame=requestAnimationFrame(tick)};a.frame=requestAnimationFrame(tick)
+   }catch{/* recording still works without visualization */}
+   function chunk(){
+    const r=new MediaRecorder(a.stream,{audioBitsPerSecond:48000}),blobs:Blob[]=[];a.recorder=r;
+    r.ondataavailable=e=>{if(e.data.size)blobs.push(e.data)};
+    r.onstop=()=>{if(a.timer)clearTimeout(a.timer);if(a.cancel)return;
+     const type=r.mimeType||'audio/webm',file=new File(blobs,'voice.'+(type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm'),{type});
+     if(file.size)a.pending=a.pending.then(async()=>{try{const form=new FormData();form.set('file',file);form.set('language',language);form.set('step',JSON.stringify(step));const result=await api<{text:string}>('transcribe',form,scope);if(!a.cancel){a.parts.push(result.data.text);a.cached||=result.cached}}catch(e){a.error=(e as Error).message}});
+     if(!a.stop&&Date.now()-a.start<MAX_MS){chunk();return}
+     a.stop=true;cleanup(a);setSeconds(null);setBusy(true);void a.pending.finally(()=>{if(a.cancel||!mounted.current)return;active.current=null;setBusy(false);onRecording?.(false);if(a.parts.length)onText(a.parts.join(' '),a.cached);if(a.error)onError(a.parts.length?'Part of the recording could not be transcribed. Review the text before sending.':a.error)});
+    };
+    r.start();a.timer=setTimeout(()=>{if(r.state==='recording')r.stop()},CHUNK_MS);
+   }
+   chunk();
+  }catch{stream?.getTracks().forEach(t=>t.stop());if(active.current)cleanup(active.current);active.current=null;setSeconds(null);setBusy(false);onRecording?.(false);onError('Microphone unavailable. Type instead.')}
  }
- return <Button className={seconds!==null?'recording-mic':''} variant="secondary" disabled={busy||(disabled&&seconds===null)} onClick={toggle} type="button">{busy?<LoaderCircle size={16} className="animate-spin"/>:seconds!==null?<Square size={16} fill="currentColor"/>:<Mic size={18}/>} {busy?'Transcribing…':seconds!==null?'Stop · '+seconds+'s':label}</Button>;
+ return <div className="mic-wrap"><Button className={seconds!==null?'recording-mic':''} variant="secondary" disabled={busy||(disabled&&seconds===null)} onClick={toggle} type="button">{busy?<LoaderCircle size={16} className="animate-spin"/>:seconds!==null?<Square size={16} fill="currentColor"/>:<Mic size={18}/>} {busy?'Transcribing…':seconds!==null?'Stop · '+seconds+'s':label}</Button>{seconds!==null&&<span className="mic-wave" aria-hidden="true">{wave.map((h,i)=><i key={i} style={{height:h}}/>)}</span>}</div>
 }

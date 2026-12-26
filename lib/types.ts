@@ -13,7 +13,8 @@ export type Reflection = {feedback:string; nextPractice:string; cached?:boolean}
 export type Coach = {answer:string};
 export type ApiResult<T> = {ok:true; data:T; cached:boolean; source:string;cacheHit?:boolean}|{ok:false;error:string;code?:import('./errors').ErrorCode};
 export type Attempt = { feedback:Feedback; at:string };
-export type Entry = {practiced:boolean; reviews:Attempt[]; questions:{question:string;answer:string;cached:boolean}[]; note:string};
-export type Session = {id:string;skill:Skill; index:number;entries:Entry[]; started:string;reflectionText:string;reflection?:Reflection;completed:boolean;};
+export type Entry = {practiced:boolean; reviews:Attempt[]; questions:{question:string;answer:string;cached:boolean;language?:Language}[]; note:string};
+export type Session = {id:string;skill:Skill; index:number;entries:Entry[]; started:string;reflectionText:string;reflection?:Reflection;completed:boolean; deadline?:string; reminderAt?:string; archived?:boolean; translations?:Partial<Record<Language,Skill>>;};
 
 export type Plan = {kind:"ready";skill:Skill}|{kind:"clarify";question:string;suggestions:string[]};
+

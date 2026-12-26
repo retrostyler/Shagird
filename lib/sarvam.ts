@@ -53,34 +53,45 @@ export function createSarvam(options: {
   // Optional models must be verified against the configured provider before enabling.
   const economy=process.env.SARVAM_ECONOMY_MODEL?.trim();
   const balanced=process.env.SARVAM_BALANCED_MODEL?.trim();
-  const health=new Map<string,{active:number;latency:number;failures:number;blockedUntil:number}>();
+  const health=new Map<string,{active:number;latency:number;failures:number;blockedUntil:number;calls:number;input:number;output:number;cached:number;estimatedCost:number}>();
+  // Optional prices in INR per million tokens, maintained server-side (no stale hardcoded rates).
+  let prices:Record<string,{input:number;output:number;cached:number}>={};
+  try{prices=JSON.parse(process.env.SARVAM_MODEL_PRICES||'{}')||{}}catch{}
+  function price(model:string){const p=prices[model];return p&&[p.input,p.output,p.cached].every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=0)?p:undefined}
   function state(model:string){
     let h=health.get(model);
-    if(!h){h={active:0,latency:0,failures:0,blockedUntil:0};health.set(model,h);}
+    if(!h){h={active:0,latency:0,failures:0,blockedUntil:0,calls:0,input:0,output:0,cached:0,estimatedCost:0};health.set(model,h);}
     return h;
   }
   function candidates(operation:string, model:string, messages:{role:string;content:unknown}[]){
     if(model!==MODELS.chat || operation!=='coach')return [model];
-    const last=JSON.stringify(messages[messages.length-1]?.content??'');
+    const last=JSON.stringify(messages.slice(1));
     // Only short, low-risk follow-ups qualify for cheaper models.
-    if(last.length>500 || /danger|injur|electric|chemical|fire|medical|burn|poison|voltage|safety/i.test(last))return [model];
+    if(last.length>2400 || /danger|injur|electric|chemical|fire|medical|burn|poison|voltage|safety/i.test(last))return [model];
     const options=[...new Set([economy,balanced,model].filter((m):m is string=>!!m))];
     const available=options.filter(m=>state(m).blockedUntil<=now());
-    return available.sort((a,b)=>{
-      const score=(m:string)=>options.indexOf(m)*2+state(m).active*2+Math.min(state(m).latency/5000,3)+state(m).failures*2;
+    available.sort((a,b)=>{
+      const priced=options.every(m=>price(m));
+      const score=(m:string)=>(priced?Math.min(20,(price(m)!.input+price(m)!.output)/25):options.indexOf(m)*2)+state(m).active*2+Math.min(state(m).latency/5000,3)+state(m).failures*2;
       return score(a)-score(b);
-    }).concat(available.length?[]:[model]).slice(0,2);
+    });
+    const first=available[0]??model;
+    return first===model?[model]:[first,model];
   }
 
   async function chatOnce(messages: {role:string;content:unknown}[], model: string = MODELS.chat, structured = false, maxTokens = 1000, operation='general', scope?:string) {
     const started=performance.now();
-    const result = await request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
+    const result = await request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
       model, messages, temperature: 0.2, max_tokens: maxTokens,
+      ...(model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:null}:{}),
       ...(model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true'?{prompt_cache_key:PROMPT_VERSION+':'+operation}:{}),
       ...(structured ? { response_format: { type: 'json_object' } } : {}),
     },model===MODELS.vision&&validScope(scope)?{'x-session-affinity':scope!}:{});
-    if(process.env.SARVAM_LOG_USAGE==='true'&&result?.usage)console.info('shagird_model_usage',{operation,model,promptTokens:result.usage.prompt_tokens,cachedTokens:result.usage.prompt_tokens_details?.cached_tokens??0,durationMs:Math.round(performance.now()-started)});
+    if(process.env.SARVAM_LOG_USAGE==='true'&&result?.usage)console.info('shagird_model_usage',{operation,model,promptTokens:result.usage.prompt_tokens,outputTokens:result.usage.completion_tokens,cachedTokens:result.usage.prompt_tokens_details?.cached_tokens??0,durationMs:Math.round(performance.now()-started)});
     if(result?.choices?.[0]?.finish_reason==='length')throw new SarvamError('API_008');
+    const h=state(model),u=result?.usage,input=Math.max(0,u?.prompt_tokens||0),output=Math.max(0,u?.completion_tokens||0),cached=Math.min(input,Math.max(0,u?.prompt_tokens_details?.cached_tokens||0)),p=price(model);
+    h.calls++;h.input+=input;h.output+=output;h.cached+=cached;if(p)h.estimatedCost+=((input-cached)*p.input+cached*p.cached+output*p.output)/1_000_000;
+    if(process.env.SARVAM_LOG_USAGE==='true')console.info('shagird_router_metrics',{model,operation,calls:h.calls,estimatedINR:p?h.estimatedCost:null,active:h.active});
     const value = clean(result?.choices?.[0]?.message?.content, 24000);
     if (!value) throw new SarvamError('API_005');
     return value;
@@ -92,7 +103,10 @@ export function createSarvam(options: {
       const selected=models[i],h=state(selected),start=now();
       h.active++;
       try{
-        const value=await chatOnce(messages,selected,structured,maxTokens,operation,scope);
+        const routed=selected!==model&&operation==='coach';
+        const prompt=routed?messages.map((m,i)=>i===0?{...m,content:String(m.content)+' If the answer needs complex reasoning, missing facts, safety judgment, or cannot be grounded in the lesson, return exactly ESCALATE; otherwise answer normally.'}:m):messages;
+        const value=await chatOnce(prompt,selected,structured,maxTokens,operation,scope);
+        if(routed&&/^ESCALATE[.!\s]*$/i.test(value))continue;
         h.failures=0;h.blockedUntil=0;
         return value;
       }catch(error){
@@ -133,7 +147,7 @@ export function createSarvam(options: {
   async function curriculum(goal:string,language:Language,context:Record<string,string>={},scope?:string):Promise<Skill>{const result=await plan(goal,language,context,scope,false);if(result.kind==='ready')return result.skill;throw new SarvamError('CUR_001');}
 
   async function coach(step: Step, question: string, language: Language, previous: string = '', scope?:string) {
-    const answer=await chat([{role:'system',content:safety+' Answer the practical question in no more than 3 short sentences. Give one concrete next action.'},{role:'user',content:JSON.stringify({language:languages[language],lesson:{title:step.title,instruction:step.instruction,criterion:step.criterion}})},{role:'user',content:JSON.stringify({previous,question})}],MODELS.chat,false,300,'coach',scope);
+    const answer=await chat([{role:'system',content:safety+' Answer the practical question in no more than 3 short sentences. Give one concrete next action. Use the supplied lesson as grounding, distinguish observation from inference, and ask a clarifying question rather than guessing. Never invent quantities, unseen results or sources.'},{role:'user',content:JSON.stringify({language:languages[language],lesson:{title:step.title,instruction:step.instruction,criterion:step.criterion}})},{role:'user',content:JSON.stringify({previous,question})}],MODELS.chat,false,300,'coach',scope);
     return {answer:clean(answer,700)};
   }
 
@@ -163,7 +177,7 @@ export function createSarvam(options: {
     const raw = await chat([{role:'system',content:safety+' Use the supplied visual observations, never invent details. If blurry, poorly lit, irrelevant or uncertain, set status retake. If mismatched, retry; if visible criteria align, aligned. Return JSON {status,observation,feedback}. Cite concrete visible details and one actionable next step. Keep observation and feedback together to 2–3 short sentences in the requested language.'},
       {role:'user',content:JSON.stringify({criteria:step.criterion,observation,language:languages[language]})}],MODELS.chat,true,350,'vision-feedback',scope);
     const p=jsonObject(raw);
-    const status = p.status==='aligned'||p.status==='retry'||p.status==='retake'?p.status:'retake';
+    const status = /blurry|too dark|not identifiable|insufficient evidence|cannot (see|identify|tell)/i.test(observation)?'retake':p.status==='aligned'||p.status==='retry'||p.status==='retake'?p.status:'retake';
     if (!clean(p.observation)||!clean(p.feedback)) throw new SarvamError('VIS_001');
     return {status,observation:clean(p.observation,300),feedback:clean(p.feedback,400)};
   }
@@ -175,6 +189,16 @@ export function createSarvam(options: {
     return {feedback:clean(p.feedback,400),nextPractice:clean(p.nextPractice,400)};
   }
 
+  async function translateSkill(skill:Skill,language:Language,scope?:string):Promise<Skill>{
+    if(skill.language===language)return skill;
+    const {title,description,duration,materials,steps,reflection}=skill;
+    const raw=await chat([{role:'system',content:safety+' Translate the supplied curriculum faithfully into the requested language. Preserve every step, order, measurement, safety instruction and criterion. Do not add or remove content. Return JSON with title, description, duration, materials, steps (title,instruction,criterion,question), reflection.'},{role:'user',content:JSON.stringify({target:languages[language],title,description,duration,materials,steps:steps.map(({title,instruction,criterion,question})=>({title,instruction,criterion,question})),reflection})}],MODELS.chat,true,4200,'translate-skill',scope);
+    const p=jsonObject(raw);
+    if(!Array.isArray(p.steps)||p.steps.length!==steps.length||!Array.isArray(p.materials)||p.materials.length!==materials.length)throw new SarvamError('LANG_001');
+    const required=(v:unknown,max:number)=>{const t=clean(v,max);if(!t)throw new SarvamError('LANG_001');return t};
+    return {...skill,language,title:required(p.title,160),description:required(p.description,500),duration:required(p.duration,80),materials:p.materials.map(x=>required(x,100)),steps:p.steps.map(x=>{if(!x||typeof x!=='object')throw new SarvamError('LANG_001');const instruction=required(x.instruction,1000),criterion=required(x.criterion,500);return {title:required(x.title,160),instruction,criterion,question:required(x.question,300),exampleReply:instruction.slice(0,350),exampleFeedback:criterion.slice(0,350)}}),reflection:required(p.reflection,400),reflectionExample:required(p.reflection,400)};
+  }
+
   // Used by the build-time seed generator, not by the learning room.
   async function translate(text: string, to: Language, from: Language='en-IN') {
     const data=await request<{translated_text?:string}>('/translate',{
@@ -184,5 +208,6 @@ export function createSarvam(options: {
     if(!translated)throw new SarvamError('LANG_001');
     return translated;
   }
-  return {plan,curriculum,coach,transcribe,speak,vision,reflect,translate};
+  return {plan,curriculum,coach,transcribe,speak,vision,reflect,translate,translateSkill,health:()=>Array.from(health,([model,h])=>({model,...h}))};
 }
+
