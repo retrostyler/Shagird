@@ -56,3 +56,20 @@ test('API errors provide stable codes without exposing secrets',async()=>{
  const r=await post('speak',{language:'invalid',text:'hi'});assert.equal(r.status,400);
  const data=await r.json();assert.equal(data.code,'REQ_002');assert.equal(data.ok,false);
 });
+
+test('curriculum can be generated without unnecessary example text',async()=>{
+ const result={title:chai.title,description:chai.description,duration:chai.duration,materials:chai.materials,reflection:chai.reflection,steps:chai.steps.slice(0,4).map(({title,instruction,criterion,question})=>({title,instruction,criterion,question}))};
+ const adapter=createSarvam({key:'test',fetcher:async()=>Response.json({choices:[{message:{content:JSON.stringify(result)}}]})});
+ const skill=await adapter.curriculum('Make chai','en-IN');
+ assert.equal(skill.steps.length,4);assert.equal(skill.steps[0].exampleReply,skill.steps[0].instruction.slice(0,350));
+});
+test('live failure is never silently converted to a fabricated mentor reply',async()=>{
+ const oldKey=process.env.SARVAM_API_KEY,oldDemo=process.env.DEMO_MODE;
+ // The route adapter was initialized without a key in the test environment; the flag now
+ // simulates live mode while preserving that deliberate provider failure.
+ if(oldKey)return;
+ try{process.env.SARVAM_API_KEY='not-used-by-adapter';process.env.DEMO_MODE='false';
+  const res=await post('coach',{step,question:'Why?',language:'en-IN'});const body=await res.json();
+  assert.equal(res.status,503);assert.equal(body.ok,false);assert.equal(body.code,'API_001');
+ }finally{if(oldKey===undefined)delete process.env.SARVAM_API_KEY;else process.env.SARVAM_API_KEY=oldKey;if(oldDemo===undefined)delete process.env.DEMO_MODE;else process.env.DEMO_MODE=oldDemo;}
+});

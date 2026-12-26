@@ -6,7 +6,7 @@ Shagird is a voice-and-vision apprenticeship room for learning practical skills 
 
 **Learn → Do → Show → Explain**
 
-Start with masala chai, a paper boat, or a pencil-shaded sphere. Choose one of ten Indian languages (or English), listen to a mentor, ask a spoken question, show a photo of your work, receive a concrete correction, and reflect on what you learned. A local learning record preserves your practice and distinguishes actual photo reviews from self-reported or cached practice.
+Start by entering a practical goal and choosing one of ten Indian languages (or English). Personalize your materials and time if needed, listen to a mentor, ask a spoken question, show a photo of your work, receive a concrete correction, and reflect on what you learned. Three seed projects remain available only in the offline practice selector. A local learning record preserves your practice and distinguishes actual photo reviews from self-reported or cached practice.
 
 ## Architecture
 
@@ -51,6 +51,7 @@ Open http://localhost:3000.
 | `SARVAM_API_KEY` | Private server-only Sarvam subscription key. Leave empty for the offline demo. |
 | `DEMO_MODE` | `true` forces cached demo operation; `false` uses live APIs when a key is present. |
 | `MAX_API_CALLS` | Per-process call budget (default 250 for live app; seed script default 2500). |
+| `SARVAM_LOG_USAGE` | Set to `true` to log model, operation and aggregate cached/input token counts (no prompt or learner content). |
 
 Set server environment variables in your own Vercel project if deploying. Do not prefix the key with NEXT_PUBLIC_. No Vercel configuration or deployment is performed by this repository. Every API action uses Node runtime and a 60-second limit. Production build: `npm run build`; local production server: `npm start`.
 
@@ -74,7 +75,7 @@ A review contains concrete visible observations, one actionable correction, and 
 
 ## Offline / cached mode
 
-The three complete seed lessons work in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi and Odia. With demo mode enabled no outbound requests are made. A bundled eSpeak synthesizer reads the lesson locally (the badge says offline voice, not Bulbul). Voice questions have a visibly labeled sample transcript; a learner may edit it or type instead. Photo review returns explicitly unverified example guidance, not an invented description of an uploaded image. Custom curriculum generation requires live service.
+The three complete seed lessons work in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi and Odia. With demo mode enabled no outbound requests are made. A bundled eSpeak synthesizer reads the lesson locally (the badge says offline voice, not Bulbul). Voice questions have a visibly labeled offline transcript; a learner may edit it or type instead. Photo review returns explicitly unverified example guidance, not an invented description of an uploaded image. Custom curriculum generation requires live service.
 
 The initial release includes editorial translations in `lib/skills.ts` and a separate checked-in Mayura output file (initially empty). They must not be represented as API-generated unless actually generated. To generate and commit authentic Mayura output, use a privately configured key **in an environment that can access Sarvam**:
 
@@ -89,7 +90,7 @@ The script saves after each pair, skips completed pairs, supports `--force`, and
 
 ## Error catalogue
 
-Errors returned by API routes include a stable `code` and readable `error` string. The UI preserves the current lesson and displays the reference code. Provider failures on coach, voice, photo and reflection can return explicitly cached examples; custom curriculum failures never substitute a different skill or pretend to succeed. Server logs contain only category and status, not API keys or learner inputs.
+Errors returned by API routes include a stable `code` and readable `error` string. The UI preserves the current lesson and displays the reference code. Live coach, transcription, photo and reflection failures return recoverable error codes rather than fabricated results. Narration alone can fall back to clearly labeled local speech synthesis. Offline practice is intentionally unverified; custom curriculum failures never substitute a different skill or pretend to succeed. Server logs contain only category and status, not API keys or learner inputs.
 
 | Codes | Meaning / recovery |
 | --- | --- |
@@ -108,6 +109,26 @@ Model reasoning is disabled for short teaching and structured output calls to av
 
 Provider contracts: [Chat completions](https://docs.sarvam.ai/api/token-factory/chat-completions), [Saaras REST](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api), [Bulbul](https://docs.sarvam.ai/api/api-guides-tutorials/models/bulbul), [Token Factory image-capable models](https://docs.sarvam.ai/api/token-factory).
 
+## Efficiency and caching
+
+- Stable operation-specific prompt prefixes and versioned `prompt_cache_key` for Sarvam 105B; `x-session-affinity` for Gemma4 only, with the opaque apprenticeship UUID.
+- Unnecessary generated example replies are not requested; only real lesson instructions, criteria, questions, and reflection are generated. Recent coaching history is capped; no full journal or example fields are sent to the chat model.
+- Exact successful curriculum, coaching, narration, and reflection responses are reused for the same opaque session and same input. Concurrent identical requests share a provider call. Cache keys are hashed; cache values are memory-only, limited to 96 entries/12 MiB and expire after ten minutes. A cold function instance has no previous cache. No photos, microphone recordings, or cached vision/transcription outputs.
+- `cacheHit` means genuine successful response reuse; `cached` continues to identify offline/demo content. Errors and refused or invalid curricula are not cached. No model output is put into a public HTTP/CDN cache.
+- Live speech uses compact MP3, offline speech WAV. Browser photos are resized on-device; no model request is sent before the learner asks for review. Voice replies are narrated on demand or for a newly received reply, not automatically for old conversation history.
+
+Provider prompt-cache savings depend on actual repeated prefix lengths, model and provider routing. `SARVAM_LOG_USAGE=true` reports returned cached-token usage; no savings are claimed without live metrics. See [Sarvam session affinity](https://docs.sarvam.ai/api/token-factory/chat-completions#session-affinity-for-multi-turn-conversations).
+
+## Check model credentials
+
+The status route reports whether live mode is configured, not whether the provider accepted a key. With a private key configured on a local or trusted runtime, execute:
+
+```sh
+npm run check:models
+```
+
+The script sends only synthetic inputs, checks curriculum (105B), MP3 narration (Bulbul), its transcript (Saaras), synthetic image review (Gemma4 + 105B), and one Hindi translation (Mayura). It reports pass/fail and duration, does not print keys or raw output, and consumes a small number of live API calls. Mayura seed generation is separate.
+
 ## Validation
 
 ```bash
@@ -116,7 +137,7 @@ npm test
 npm run build
 ```
 
-Tests cover all 33 localized lessons, session progress, cached-vs-live evidence, offline synthesis, API error handling and mocked provider contracts. CI runs these checks on pushes and PRs. Live testing with an actual Sarvam key remains necessary to verify account-specific model access and current response behavior.
+Tests cover all 33 localized lessons, session progress, offline-vs-live evidence, offline synthesis, API error handling, curriculum repair, scoped caching, request deduplication, and mocked provider contracts. CI runs these checks on pushes and PRs. Live testing with an actual Sarvam key remains necessary to verify account-specific model access and current response behavior.
 
 ## Demo
 

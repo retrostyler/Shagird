@@ -12,7 +12,8 @@
     "start": "next start",
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "seed": "node --env-file-if-exists=.env.local --import tsx scripts/seed.ts"
+    "seed": "node --env-file-if-exists=.env.local --import tsx scripts/seed.ts",
+    "check:models": "node --env-file-if-exists=.env.local --import tsx scripts/check-models.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.4",
