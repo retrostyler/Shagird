@@ -1,3 +1,4 @@
+import {photoQualityHint} from './local-learning';
 import {readLocal,writeLocal,clearLocal} from './browser-cache';
 import type {ApiResult} from './types';
 let workspaceScope:string|undefined;let persistentGuest=false;
@@ -38,12 +39,13 @@ export async function api<T>(path:string,data:unknown,scope?:string):Promise<Ext
   return value as Extract<ApiResult<T>,{ok:true}>;
  }finally{if(voicePending.get(key)===promise)voicePending.delete(key)}
 }
-export async function compressPhoto(file:File):Promise<File>{
+export async function compressPhoto(file:File,onHint?:(hint:string|undefined)=>void):Promise<File>{
  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024)throw Error('Choose a JPEG, PNG or WebP photo under 20 MB.');
  const bitmap=await createImageBitmap(file);const scale=Math.min(1,1024/Math.max(bitmap.width,bitmap.height));
  const canvas=document.createElement('canvas');canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
  const ctx=canvas.getContext('2d');if(!ctx){bitmap.close();throw Error('Image compression is unavailable.');}
  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ if(onHint){try{const sample=document.createElement('canvas');sample.width=32;sample.height=32;const sampleCtx=sample.getContext('2d',{willReadFrequently:true});if(sampleCtx){sampleCtx.drawImage(canvas,0,0,32,32);onHint(photoQualityHint(sampleCtx.getImageData(0,0,32,32).data,canvas.width,canvas.height))}}catch{/* preflight is optional */}}
  const blob=await new Promise<Blob|null>(r=>canvas.toBlob(r,'image/jpeg',.8));if(!blob||blob.size>3*1024*1024)throw Error('Try a smaller photo.');return new File([blob],'practice.jpg',{type:'image/jpeg'});
 }
 

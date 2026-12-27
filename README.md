@@ -199,3 +199,12 @@ The public `/api/status` endpoint includes the deployed commit prefix (`release`
 - `SARVAM_LOG_USAGE=true` enables structured server-only model, cache and audio-volume logs. Truncated billed completions count in usage totals. Audio upload bytes are not audio duration and cannot establish STT charges; TTS character counts are estimates, not invoice totals. No request text or audio content is included in the new telemetry.
 - The current browser reminders run while the app is open, including when it returns to the foreground. Calendar export remains the closed-app alternative; true scheduled background Web Push requires subscriptions, VAPID credentials, and a scheduler and is not part of this increment.
 - Next: production usage reconciliation, multilingual model benchmark, schema-constrained generation, scoped semantic caching, durable usage aggregation, and real-device mobile QA. Do not claim cost savings before measuring them.
+
+### Shaagird brand and local-first course refinements
+
+The customer-facing name is **SHAAGIRD**. Internal storage keys, API names, repository name and existing database tables are intentionally retained so that earlier saved courses and accounts remain compatible.
+
+- The original green/ivory palette and warm accents are restored. The navigation uses a text-only SHAAGIRD wordmark; the PWA icon is a typographic S.
+- Language selection is visible inside the learning room. Changing language preserves completed steps, previous mentor replies, and photo feedback language. Course preferences can update daily time, voice mode, deadline and reminders without regenerating the curriculum.
+- Playback uses a matching, explicitly local device voice first, with online fallback when no compatible device voice is available; the user can choose online voice directly. Browser/OS language packs determine which voices work. Device voice playback failures are reported instead of silently retrying through paid speech.
+- Quick help displays existing step instructions, checks and materials with no provider call. Personal notes are stored with course progress. The photo preflight uses a tiny local image sample to suggest brighter/darker or higher-resolution images; it never decides whether the learner's work is correct.
