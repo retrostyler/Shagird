@@ -112,3 +112,13 @@ test('incomplete plans never become fabricated lessons when both models fail',as
  let calls=0;const adapter=createSarvam({key:'test',fetcher:async()=>{calls++;return Response.json({choices:[{message:{content:'{"title":"Tea","steps":[]}'}}]})}});
  await assert.rejects(adapter.plan('Make chai','en-IN'),{code:'CUR_001'});assert.equal(calls,2);
 });
+
+test('short mentor requests reserve room for reasoning and recover from truncated output',async()=>{
+ const requests:any[]=[];
+ const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
+  const b=JSON.parse(String(init?.body));requests.push(b);
+  return Response.json({choices:[b.model===MODELS.chat?{finish_reason:'length',message:{content:''}}:{finish_reason:'stop',message:{content:'Align the corners and press the crease.'}}]});
+ }});
+ const result=await adapter.coach(step,'How?','hi-IN');
+ assert.equal(requests.length,2);assert.equal(requests[0].max_tokens,1200);assert.equal(requests[1].model,MODELS.vision);assert.match(result.answer,/Align the corners/);
+});
