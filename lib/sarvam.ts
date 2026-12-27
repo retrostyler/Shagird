@@ -43,7 +43,14 @@ export function createSarvam(options: {
       });
     } catch { throw new SarvamError('API_003', 503); }
     if (!response.ok) {
-      console.warn('shagird_upstream_http', {path,status:response.status});
+      // Never log provider messages, request bodies, credentials or learner content.
+      let providerCode='unknown';
+      try {
+        const payload=await response.json();
+        const raw=payload?.error?.code??payload?.error?.type;
+        if(typeof raw==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(raw))providerCode=raw;
+      } catch {}
+      console.warn('shagird_upstream_http', {path,status:response.status,providerCode});
       const code = response.status===429?'API_002':response.status===401||response.status===403?'API_007':response.status===400||response.status===404||response.status===422?'API_009':'API_006';
       throw new SarvamError(code,response.status===429?429:502);
     }
@@ -81,12 +88,20 @@ export function createSarvam(options: {
 
   async function chatOnce(messages: {role:string;content:unknown}[], model: string = MODELS.chat, structured = false, maxTokens = 1000, operation='general', scope?:string) {
     const started=performance.now();
-    const result = await request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
+    const send = (compatibility=false) => request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
       model, messages, temperature: 0.2, max_tokens: maxTokens,
       ...(model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:null}:{}),
-      ...(model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true'?{prompt_cache_key:PROMPT_VERSION+':'+operation}:{}),
-      ...(structured ? { response_format: { type: 'json_object' } } : {}),
+      ...(!compatibility&&model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true'?{prompt_cache_key:PROMPT_VERSION+':'+operation}:{}),
+      ...(structured && !compatibility ? { response_format: { type: 'json_object' } } : {}),
     },model===MODELS.vision&&validScope(scope)?{'x-session-affinity':scope!}:{});
+    let result: Awaited<ReturnType<typeof send>>;
+    try { result=await send(); }
+    catch(error) {
+      if(!(error instanceof SarvamError)||error.code!=='API_009'||(!structured&&!(model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true')))throw error;
+      // One compatibility retry only; structured callers still validate JSON locally.
+      console.warn('shagird_chat_compatibility_retry',{model,operation});
+      result=await send(true);
+    }
     if(process.env.SARVAM_LOG_USAGE==='true'&&result?.usage)console.info('shagird_model_usage',{operation,model,promptTokens:result.usage.prompt_tokens,outputTokens:result.usage.completion_tokens,cachedTokens:result.usage.prompt_tokens_details?.cached_tokens??0,durationMs:Math.round(performance.now()-started)});
     if(result?.choices?.[0]?.finish_reason==='length')throw new SarvamError('API_008');
     const h=state(model),u=result?.usage,input=Math.max(0,u?.prompt_tokens||0),output=Math.max(0,u?.completion_tokens||0),cached=Math.min(input,Math.max(0,u?.prompt_tokens_details?.cached_tokens||0)),p=price(model);
