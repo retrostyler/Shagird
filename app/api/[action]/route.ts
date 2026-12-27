@@ -56,7 +56,7 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
  if(req.headers.get('sec-fetch-site')==='cross-site'||(req.headers.get('origin')&&req.headers.get('origin')!==new URL(req.url).origin))return error('REQ_003',403);
  const scope=validScope(req.headers.get('x-shagird-session'));
  const key=(operation:string,value:unknown)=>scope?promptKey(scope,operation,value):undefined;
- if(!['curriculum','coach','transcribe','speak','vision','reflect','translate-skill'].includes(action))return error('REQ_006',404);
+ if(!['curriculum','coach','understanding','transcribe','speak','vision','reflect','translate-skill'].includes(action))return error('REQ_006',404);
  const now=Date.now(),ip=req.headers.get('x-real-ip')||req.headers.get('x-forwarded-for')?.split(',')[0]||'local';
  for(const [k,v] of rate)if(now-v.start>60000)rate.delete(k);
  const r=rate.get(ip)||{start:now,count:0};r.count++;rate.set(ip,r);if(r.count>35)return error('API_002',429);
@@ -93,6 +93,7 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   const generated=await textResult(scope,'curriculum',{goal,language,ctx},()=>sarvam.curriculum(goal,language,ctx,scope));
   return response(generated.data,false,'Sarvam',generated.hit);
  }
+ if(action==='understanding'){const s=step(d.step),a=text(d.answer,800);if(demo())return error('CUR_004',503);const result=await textResult(scope,'understanding',{title:s.title,instruction:s.instruction,criterion:s.criterion,question:s.question,a,language},()=>sarvam.understanding(s,a,language));return response(result.data,false,'Sarvam Prism',result.hit);}
  if(action==='coach'){const s=step(d.step),q=text(d.question),previous=typeof d.previous==='string'?d.previous.slice(0,1500):'';if(demo())return await local(()=>sarvam.coach(s,q,language,previous,scope),()=>demoCoach(s),'Sarvam 105B','Demo guidance',key('coach',{s,q,language,previous}));const result=await textResult(scope,'coach',{title:s.title,instruction:s.instruction,criterion:s.criterion,q,language,previous},()=>sarvam.coach(s,q,language,previous,scope));return response(result.data,false,'Sarvam',result.hit);}
  if(action==='speak'){const t=text(d.text,1500);return await local(()=>sarvam.speak(t,language),()=>offlineSpeak(t,language),'Bulbul','Offline synthesized voice',key('speak',{t,language}),true);}
  if(action==='reflect'){const s=skill(d.skill),a=text(d.answer);if(demo())return await local(()=>sarvam.reflect(s,a,scope),()=>demoReflection(s),'Sarvam 105B','Demo reflection',key('reflect',{title:s.title,question:s.reflection,language:s.language,a}));const result=await textResult(scope,'reflect',{title:s.title,question:s.reflection,language:s.language,a},()=>sarvam.reflect(s,a,scope));return response(result.data,false,'Sarvam',result.hit);}

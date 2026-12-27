@@ -1,4 +1,4 @@
-# Shagird
+# SHAAGIRD
 
 **Skills are earned. Not just watched.**
 
@@ -13,14 +13,15 @@ Start by entering a practical goal and choosing one of ten Indian languages (or 
 ```
  Mobile / desktop browser
      │  localStorage: learning journal, language, progress
-     │  canvas: 1024 px JPEG; microphone: 15 seconds
+     │  canvas: 1024 px JPEG; microphone: bounded segments
      ▼
  Next.js App Router (TypeScript + Tailwind + shadcn primitives)
-     │  /api/{curriculum,coach,transcribe,speak,vision,reflect}
+     │  /api/{curriculum,coach,understanding,transcribe,speak,vision,reflect}
      ▼
  lib/sarvam.ts             | DEMO_MODE=true / no key / provider fallback
      │                     └─ lib/demo.ts + lib/skills.ts
      │                        localized cached responses + local speech
+     ├─ Sarvam Prism: optional step understanding check
      ├─ Sarvam 105B: custom curricula, question answers, reflection
      ├─ Saaras: learner speech → text
      ├─ Bulbul: step / feedback text → speech
@@ -55,7 +56,7 @@ Open http://localhost:3000.
 
 Set server environment variables in your own Vercel project if deploying. Do not prefix the key with NEXT_PUBLIC_. No Vercel configuration or deployment is performed by this repository. Every API action uses Node runtime and a 60-second limit. Production build: `npm run build`; local production server: `npm start`.
 
-**Live demo:** deployment URL to be supplied by the project owner.
+**Live demo (existing production URL):** https://shaagird.vercel.app/ — check that the latest reviewed release is deployed before recording or submitting.
 
 ## Sarvam integrations
 
@@ -65,6 +66,7 @@ Set server environment variables in your own Vercel project if deploying. Do not
 | Speech-to-text | Saaras v4 | Transcribes a microphone recording in the chosen language. |
 | Text-to-speech | Bulbul v4 Flash | Speaks step guidance and answers aloud. |
 | Photo observation | Gemma4 through Sarvam Token Factory | Sees the work photo and describes evidence; 105B evaluates that evidence against step criteria. |
+| Step understanding check | Sarvam Prism | Classifies a learner’s answer with a confidence-gated, optional check; no generated output or mastery claim. |
 | Build-time localization | Mayura v1 | Translates seed text ahead of time. No runtime translation call. |
 
 Sarvam Document AI is document parsing/OCR, not a general visual inspection model. The adapter uses Token Factory's multimodal model for photos instead. Model availability can depend on the Sarvam account; adapters and model IDs are centralized in `lib/sarvam.ts`. Live credentials are required to perform end-to-end provider verification.
