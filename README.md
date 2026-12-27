@@ -1,4 +1,4 @@
-# Shagird
+# SHAAGIRD
 
 **Skills are earned. Not just watched.**
 
@@ -13,14 +13,15 @@ Start by entering a practical goal and choosing one of ten Indian languages (or 
 ```
  Mobile / desktop browser
      │  localStorage: learning journal, language, progress
-     │  canvas: 1024 px JPEG; microphone: 15 seconds
+     │  canvas: 1024 px JPEG; microphone: bounded segments
      ▼
  Next.js App Router (TypeScript + Tailwind + shadcn primitives)
-     │  /api/{curriculum,coach,transcribe,speak,vision,reflect}
+     │  /api/{curriculum,coach,understanding,transcribe,speak,vision,reflect}
      ▼
  lib/sarvam.ts             | DEMO_MODE=true / no key / provider fallback
      │                     └─ lib/demo.ts + lib/skills.ts
      │                        localized cached responses + local speech
+     ├─ Sarvam Prism: optional step understanding check
      ├─ Sarvam 105B: custom curricula, question answers, reflection
      ├─ Saaras: learner speech → text
      ├─ Bulbul: step / feedback text → speech
@@ -55,7 +56,7 @@ Open http://localhost:3000.
 
 Set server environment variables in your own Vercel project if deploying. Do not prefix the key with NEXT_PUBLIC_. No Vercel configuration or deployment is performed by this repository. Every API action uses Node runtime and a 60-second limit. Production build: `npm run build`; local production server: `npm start`.
 
-**Live demo:** deployment URL to be supplied by the project owner.
+**Live demo (existing production URL):** https://shaagird.vercel.app/ — check that the latest reviewed release is deployed before recording or submitting.
 
 ## Sarvam integrations
 
@@ -65,6 +66,7 @@ Set server environment variables in your own Vercel project if deploying. Do not
 | Speech-to-text | Saaras v4 | Transcribes a microphone recording in the chosen language. |
 | Text-to-speech | Bulbul v4 Flash | Speaks step guidance and answers aloud. |
 | Photo observation | Gemma4 through Sarvam Token Factory | Sees the work photo and describes evidence; 105B evaluates that evidence against step criteria. |
+| Step understanding check | Sarvam Prism | Classifies a learner’s answer with a confidence-gated, optional check; no generated output or mastery claim. |
 | Build-time localization | Mayura v1 | Translates seed text ahead of time. No runtime translation call. |
 
 Sarvam Document AI is document parsing/OCR, not a general visual inspection model. The adapter uses Token Factory's multimodal model for photos instead. Model availability can depend on the Sarvam account; adapters and model IDs are centralized in `lib/sarvam.ts`. Live credentials are required to perform end-to-end provider verification.
@@ -189,3 +191,22 @@ Interactive plan generation requests clarification when a goal is broad, preview
 ### Release recovery
 
 The public `/api/status` endpoint includes the deployed commit prefix (`release`). It reports configuration, not live provider verification. If curriculum generation fails, the learner can explicitly choose a localized saved practice lesson; cached guidance is not live vision evidence. The account route uses managed Neon sessions by user ID and never fabricates a successful registration or verification. Account and provider diagnostics contain fixed status categories rather than raw provider responses.
+
+## Mobile and efficiency refinement
+
+- Responsive layout switches to a fixed safe-area-aware navigation bar on handheld screens, with a compact header and stacked learning panels.
+- Plan clarification preserves the original goal and sends the selected focus topics together. Daily practice time is separate from total course duration.
+- Typed mentor replies no longer generate speech automatically unless hands-free mode is enabled. Reading a reply does not incur a TTS request; pressing Listen does. Existing scoped caches remain in place.
+- Set `SARVAM_CONVERSATIONS=true` to trial the Sarvam conversational model for eligible short, low-risk questions. Keep it disabled until the multilingual live benchmark passes.
+- `SARVAM_LOG_USAGE=true` enables structured server-only model, cache and audio-volume logs. Truncated billed completions count in usage totals. Audio upload bytes are not audio duration and cannot establish STT charges; TTS character counts are estimates, not invoice totals. No request text or audio content is included in the new telemetry.
+- The current browser reminders run while the app is open, including when it returns to the foreground. Calendar export remains the closed-app alternative; true scheduled background Web Push requires subscriptions, VAPID credentials, and a scheduler and is not part of this increment.
+- Next: production usage reconciliation, multilingual model benchmark, schema-constrained generation, scoped semantic caching, durable usage aggregation, and real-device mobile QA. Do not claim cost savings before measuring them.
+
+### Shaagird brand and local-first course refinements
+
+The customer-facing name is **SHAAGIRD**. Internal storage keys, API names, repository name and existing database tables are intentionally retained so that earlier saved courses and accounts remain compatible.
+
+- The original green/ivory palette and warm accents are restored. The navigation uses a text-only SHAAGIRD wordmark; the PWA icon is a typographic S.
+- Language selection is visible inside the learning room. Changing language preserves completed steps, previous mentor replies, and photo feedback language. Course preferences can update daily time, voice mode, deadline and reminders without regenerating the curriculum.
+- Playback uses a matching, explicitly local device voice first, with online fallback when no compatible device voice is available; the user can choose online voice directly. Browser/OS language packs determine which voices work. Device voice playback failures are reported instead of silently retrying through paid speech.
+- Quick help displays existing step instructions, checks and materials with no provider call. Personal notes are stored with course progress. The photo preflight uses a tiny local image sample to suggest brighter/darker or higher-resolution images; it never decides whether the learner's work is correct.
