@@ -6,10 +6,15 @@ export const MODELS = {
   vision: 'gemma4', translate: 'mayura:v1',
 } as const;
 
-import { ShagirdError } from './errors';
+import { ShagirdError, type ErrorCode } from './errors';
 import { PROMPT_VERSION, validScope } from './cache';
 export { ShagirdError as SarvamError };
 const SarvamError = ShagirdError;
+class UpstreamError extends ShagirdError {
+  constructor(code:ErrorCode, public upstreamStatus:number){super(code,upstreamStatus===429?429:502);}
+}
+const compatible = (error:unknown) => error instanceof UpstreamError && [400,422].includes(error.upstreamStatus);
+const recoverable = (error:unknown) => error instanceof ShagirdError && ['API_003','API_004','API_005','API_006','API_008','API_009'].includes(error.code);
 const clean = (v: unknown, max = 1000): string =>
   typeof v === 'string' ? v.trim().slice(0, max) : '';
 const jsonObject = (raw: string): Record<string, unknown> => {
@@ -26,8 +31,9 @@ export function createSarvam(options: {
     maxCalls = Number(process.env.MAX_API_CALLS) || 250,
     baseUrl = 'https://api.sarvam.ai', now=Date.now } = options;
   let calls = 0,windowStart=now();
+  const compatibilityUntil=new Map<string,number>();
 
-  async function request<T>(path: string, body: unknown, headers:Record<string,string> = {}): Promise<T> {
+  async function request<T>(path: string, body: unknown, headers:Record<string,string> = {}, timeoutMs=23000): Promise<T> {
     if (!key) throw new SarvamError('API_001', 503);
     if(now()-windowStart>=60*60_000){calls=0;windowStart=now();}
     if (calls >= maxCalls) throw new SarvamError('API_002', 429);
@@ -39,20 +45,15 @@ export function createSarvam(options: {
         method: 'POST', redirect: 'error', cache: 'no-store',
         headers: { 'api-subscription-key': key, ...(multipart ? {} : { 'Content-Type': 'application/json' }), ...headers },
         body: multipart ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(23000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch { throw new SarvamError('API_003', 503); }
     if (!response.ok) {
-      // Never log provider messages, request bodies, credentials or learner content.
-      let providerCode='unknown';
-      try {
-        const payload=await response.json();
-        const raw=payload?.error?.code??payload?.error?.type;
-        if(typeof raw==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(raw))providerCode=raw;
-      } catch {}
-      console.warn('shagird_upstream_http', {path,status:response.status,providerCode});
-      const code = response.status===429?'API_002':response.status===401||response.status===403?'API_007':response.status===400||response.status===404||response.status===422?'API_009':'API_006';
-      throw new SarvamError(code,response.status===429?429:502);
+      // Log only fixed categories, not arbitrary provider error codes or response bodies.
+      const code:ErrorCode = response.status===429?'API_002':response.status===401||response.status===403?'API_007':response.status===402?'API_010':[400,404,422].includes(response.status)?'API_009':'API_006';
+      console.warn('shagird_upstream_http', {path,status:response.status,category:code});
+      await response.body?.cancel().catch(()=>{});
+      throw new UpstreamError(code,response.status);
     }
     try { return await response.json() as T; } catch { throw new SarvamError('API_004'); }
   }
@@ -89,18 +90,22 @@ export function createSarvam(options: {
   async function chatOnce(messages: {role:string;content:unknown}[], model: string = MODELS.chat, structured = false, maxTokens = 1000, operation='general', scope?:string) {
     const started=performance.now();
     const send = (compatibility=false) => request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
-      model, messages, temperature: 0.2, max_tokens: maxTokens,
-      ...(model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:null}:{}),
+      model, messages, max_tokens: maxTokens,
+      ...(!compatibility?{temperature:0.2}:{}),
+      ...(!compatibility&&model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:null}:{}),
       ...(!compatibility&&model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true'?{prompt_cache_key:PROMPT_VERSION+':'+operation}:{}),
       ...(structured && !compatibility ? { response_format: { type: 'json_object' } } : {}),
-    },model===MODELS.vision&&validScope(scope)?{'x-session-affinity':scope!}:{});
+    },!compatibility&&model===MODELS.vision&&validScope(scope)?{'x-session-affinity':scope!}:{},13000);
+    const signature=model+':'+(structured?'json':'text');
+    const learned=(compatibilityUntil.get(signature)??0)>now();
     let result: Awaited<ReturnType<typeof send>>;
-    try { result=await send(); }
+    try { result=await send(learned); }
     catch(error) {
-      if(!(error instanceof SarvamError)||error.code!=='API_009'||(!structured&&!(model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true')))throw error;
-      // One compatibility retry only; structured callers still validate JSON locally.
+      if(!compatible(error)||learned)throw error;
+      // A single minimal payload retry: drop all optional provider-specific fields.
       console.warn('shagird_chat_compatibility_retry',{model,operation});
       result=await send(true);
+      compatibilityUntil.set(signature,now()+10*60_000);
     }
     if(process.env.SARVAM_LOG_USAGE==='true'&&result?.usage)console.info('shagird_model_usage',{operation,model,promptTokens:result.usage.prompt_tokens,outputTokens:result.usage.completion_tokens,cachedTokens:result.usage.prompt_tokens_details?.cached_tokens??0,durationMs:Math.round(performance.now()-started)});
     if(result?.choices?.[0]?.finish_reason==='length')throw new SarvamError('API_008');
@@ -126,7 +131,7 @@ export function createSarvam(options: {
         return value;
       }catch(error){
         if(!(error instanceof SarvamError))throw error;
-        const retryable=['API_003','API_004','API_005','API_006','API_008','API_009'].includes(error.code);
+        const retryable=recoverable(error);
         if(retryable){h.failures++;if(h.failures>=2)h.blockedUntil=now()+60_000;}
         if(!retryable||i===models.length-1)throw error;
       }finally{
@@ -141,10 +146,10 @@ export function createSarvam(options: {
     for (let attempt = 0; attempt < 2; attempt++) {
     try {
     const raw = await chat([{ role:'system', content:safety +
-      (interactive?' If the goal is vague, aspirational or not actionable, return JSON {"question":"one short clarifying question","suggestions":["three concrete safe practical skills"]} instead of inventing a curriculum. ':' ') + ' Design a low-risk practical apprenticeship with exactly 4 progressive steps. Use the exact top-level keys specified below; never nest the curriculum. Return JSON with title, description, duration, materials (array of strings), reflection, steps (array of objects title,instruction,criterion,question). Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Keep step titles under 8 words, instructions under 65 words, criteria under 30 words, and questions concise. Write all user-facing fields in the requested language.' },
-      {role:'user',content:JSON.stringify({goal,language:languages[language],context, repair: attempt ? 'Previous output was invalid. Return a complete JSON object using the requested schema.' : undefined})}],MODELS.chat,true,4200,interactive?'plan':'curriculum',scope);
+      (interactive?' If the goal is vague, aspirational or not actionable, return JSON {"question":"one short clarifying question","suggestions":["three concrete safe practical skills"]} instead of inventing a curriculum. ':' ') + ' Design a low-risk practical apprenticeship with exactly 4 progressive steps. Return only JSON, no markdown or surrounding prose. All keys MUST be in English; values must be strings in the requested language. Use this precise shape: {"title":"skill name","description":"one sentence","duration":"estimated time with unit","materials":["one material"],"reflection":"one question","steps":[{"title":"step name","instruction":"action to perform","criterion":"visible criterion","question":"understanding check"}]}. Repeat the step object exactly 4 times, with distinct content. Never nest the curriculum or omit keys. Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Keep titles under 8 words, instructions under 65 words and criteria under 30 words.' },
+      {role:'user',content:JSON.stringify({goal,language:languages[language],context, repair: attempt ? 'Previous output was invalid. Return a complete JSON object using the requested schema.' : undefined})}],attempt===0?MODELS.chat:MODELS.vision,true,4200,interactive?'plan':'curriculum',scope);
     const p=jsonObject(raw);
-    if(p.refused)throw new SarvamError('CUR_003',400);
+    if(p.refused===true)throw new SarvamError('CUR_003',400);
     if(interactive&&clean(p.question,400)&&Array.isArray(p.suggestions)){const suggestions=p.suggestions.map(x=>clean(x,150)).filter(Boolean).slice(0,3);if(suggestions.length)return {kind:'clarify',question:clean(p.question,400),suggestions};}
     if(!Array.isArray(p.steps)||p.steps.length<3||p.steps.length>7)throw new SarvamError('CUR_001');
     const steps=p.steps.map((value:unknown)=>{ const x = value && typeof value === 'object' ? value as Record<string,unknown> : {}; return ({title:clean(x.title,160),instruction:clean(x.instruction,1000),criterion:clean(x.criterion,500),question:clean(x.question,300),exampleReply:clean(x.instruction,350),exampleFeedback:clean(x.criterion,350)}); });
@@ -152,8 +157,9 @@ export function createSarvam(options: {
     if(!clean(p.description)||!clean(p.duration)||!clean(p.reflection)||!Array.isArray(p.materials)||!p.materials.some(x=>clean(x,100)))throw new SarvamError('CUR_001');
     return {kind:'ready',skill:{id:'custom',language,provenance:'generated',title:clean(p.title,160)||goal,description:clean(p.description,500),duration:clean(p.duration,80),materials:Array.isArray(p.materials)?p.materials.map(x=>clean(x,100)).filter(Boolean).slice(0,12):[],steps,reflection:clean(p.reflection,400),reflectionExample:clean(p.reflection,400)}};
     } catch (error) {
-      if (!(error instanceof SarvamError) || !['CUR_001','CUR_002','API_004','API_005','API_008'].includes(error.code)) throw error;
-      if(attempt===1)throw new SarvamError('CUR_001');
+      if (!(error instanceof SarvamError) || (!recoverable(error)&&!['CUR_001','CUR_002'].includes(error.code))) throw error;
+      console.warn('shagird_plan_recovery',{attempt:attempt+1,category:error.code});
+      if(attempt===1)throw ['CUR_001','CUR_002','API_004','API_005','API_008'].includes(error.code)?new SarvamError('CUR_001'):error;
     }
     }
     throw new SarvamError('CUR_001');

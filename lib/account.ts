@@ -21,7 +21,19 @@ export async function accountIdentity():Promise<Account|null>{
  if(!accountsConfigured())return null;
  const {data,error}=await (await auth()).getSession();
  if(error){if(error.status===401||error.status===403)return null;throw new AccountError('AUTH_006','Could not verify your session. Please retry.',503)}
- if(!data?.user||!data.user.emailVerified)return null;
+ // Managed Neon Auth enforces its own email verification policy. A valid server
+ // session identifies the account by immutable user ID, never by verified email.
+ if(!data?.user)return null;
  return publicAccount(data.user);
 }
 export async function requireIdentity(){const identity=await accountIdentity();if(!identity)throw new AccountError('AUTH_002','Sign in again to access your learning records.',401);return identity}
+
+/** Translate only known upstream statuses/codes; never expose arbitrary provider messages. */
+export function authFailure(error:{status?:number;code?:string}|null|undefined,signup=false):AccountError{
+ const status=error?.status,code=error?.code;
+ if(status===429)return new AccountError('AUTH_010','Too many account requests. Wait a moment and try again.',429);
+ if(code==='EMAIL_NOT_VERIFIED')return new AccountError('AUTH_011','Verify your email using the link or code sent to you, then sign in.',403);
+ if(code==='INVALID_ORIGIN'||code==='INVALID_CALLBACK_URL'||code==='INVALID_REDIRECT_URL')return new AccountError('AUTH_012','The account service has a domain configuration issue. Please contact support.',503);
+ if(status===undefined||status>=500)return new AccountError('AUTH_006','Account service temporarily unavailable. Please retry.',503);
+ return signup?new AccountError('AUTH_005','Could not create an account. Check your details, or try signing in or resetting your password.',400):new AccountError('AUTH_003','Check your email and password, or reset your password.',401);
+}

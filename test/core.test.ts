@@ -26,7 +26,7 @@ test('malformed route requests fail safely',async()=>{assert.equal((await post('
 test('curriculum repairs incomplete steps and disables default reasoning',async()=>{
  let requests=0;
  const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
-  const body=JSON.parse(String(init?.body));assert.equal(body.reasoning_effort,null);requests++;
+  const body=JSON.parse(String(init?.body));if(requests===0){assert.equal(body.reasoning_effort,null);assert.equal(body.model,MODELS.chat)}else{assert.equal(body.reasoning_effort,undefined);assert.equal(body.model,MODELS.vision)}requests++;
   const value=requests===1?{steps:[null]}:{...chai,steps:chai.steps.slice(0,4)};
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]});
  }});
@@ -83,3 +83,32 @@ test('interactive planner previews a valid skill without starting a session',asy
  const result=await adapter.plan('Make chai','en-IN');assert.equal(result.kind,'ready');if(result.kind==='ready')assert.equal(result.skill.steps.length,5);
 });
 test('workspace rejects malformed nested personal records',()=>{const a=makeSession(chai);assert.equal(getWorkspace([{...a,entries:a.entries.map(e=>({...e,reviews:[{}]}))}]).length,0);assert.equal(getWorkspace([a]).length,1)});
+
+test('chat compatibility retries once with minimal parameters and remembers accepted shape',async()=>{
+ const requests:any[]=[];
+ const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
+  const body=JSON.parse(String(init?.body));requests.push(body);
+  return requests.length===1?Response.json({error:{message:'private request detail'}},{status:422}):Response.json({choices:[{message:{content:'Crush ginger.'}}]});
+ }});
+ await adapter.coach(step,'Why crush?','en-IN');
+ await adapter.coach(step,'How finely?','en-IN');
+ assert.equal(requests.length,3);
+ assert.deepEqual(Object.keys(requests[1]).sort(),['max_tokens','messages','model']);
+ assert.deepEqual(Object.keys(requests[2]).sort(),['max_tokens','messages','model']);
+});
+test('planner recovers a rejected model without retrying credentials or billing',async()=>{
+ const seen:string[]=[];
+ const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
+  const b=JSON.parse(String(init?.body));seen.push(b.model);
+  return b.model===MODELS.chat?Response.json({}, {status:404}):Response.json({choices:[{message:{content:JSON.stringify(chai)}}]});
+ }});
+ assert.equal((await adapter.plan('Make chai','en-IN')).kind,'ready');assert.deepEqual(seen,[MODELS.chat,MODELS.vision]);
+ for(const [status,code] of [[401,'API_007'],[402,'API_010'],[429,'API_002']] as const){
+  let calls=0;const a=createSarvam({key:'test',fetcher:async()=>{calls++;return Response.json({}, {status})}});
+  await assert.rejects(a.plan('Make chai','en-IN'),{code});assert.equal(calls,1);
+ }
+});
+test('incomplete plans never become fabricated lessons when both models fail',async()=>{
+ let calls=0;const adapter=createSarvam({key:'test',fetcher:async()=>{calls++;return Response.json({choices:[{message:{content:'{"title":"Tea","steps":[]}'}}]})}});
+ await assert.rejects(adapter.plan('Make chai','en-IN'),{code:'CUR_001'});assert.equal(calls,2);
+});

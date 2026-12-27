@@ -6,7 +6,7 @@ import {getWorkspace,STORAGE_KEY} from './learning';
 import {languages,type Language,type Session} from './types';
 export async function accountRequest<T>(path:string,body?:unknown,timeout=25000):Promise<T>{
  const r=await fetch('/api/'+path,{cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(timeout)});
- const x=await r.json();if(!r.ok||!x.ok)throw Error(x.error||'Account service unavailable.');return x.data;
+ let x;try{x=await r.json()}catch{throw Error('Account service unavailable. Please retry.')}if(!r.ok||!x.ok)throw Error(x.error||'Account service unavailable.');return x.data;
 }
 export function useWorkspace(){
  const [account,setAccount]=useState<Account|null>(null),[configured,setConfigured]=useState(false),[ready,setReady]=useState(false),[offline,setOffline]=useState(true),[sessions,setSessions]=useState<Session[]>([]),[language,setLanguageState]=useState<Language>('hi-IN'),[sync,setSync]=useState<'local'|'saved'|'saving'|'error'>('local'),[problem,setProblem]=useState('');

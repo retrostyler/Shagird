@@ -23,7 +23,7 @@ function id(v:unknown):SkillId|undefined{return typeof v==='string'&&seedIds.inc
 function step(v:unknown):Step{if(!v||typeof v!=='object')throw new SarvamError('REQ_003',400);const x=v as Record<string,unknown>;return {title:text(x.title,160),instruction:text(x.instruction,1000),criterion:text(x.criterion,500),question:text(x.question,300),exampleReply:text(x.exampleReply,1000),exampleFeedback:text(x.exampleFeedback,1000)};}
 function skill(v:unknown):Skill{if(!v||typeof v!=='object')throw new SarvamError('REQ_003',400);const x=v as Skill;if(!Array.isArray(x.steps)||x.steps.length<3||x.steps.length>7)throw new SarvamError('REQ_003',400);if(!Array.isArray(x.materials)||x.materials.length>12||!['editorial','mayura','generated'].includes(x.provenance))throw new SarvamError('REQ_003',400);return {id:text(x.id,80),title:text(x.title,160),description:text(x.description,500),duration:text(x.duration,80),materials:x.materials.map(m=>text(m,100)),provenance:x.provenance,language:lang(x.language),reflection:text(x.reflection,400),reflectionExample:text(x.reflectionExample,700),steps:x.steps.map(step)};}
 async function textResult<T>(scope:string|undefined,operation:string,input:unknown,load:()=>Promise<T>){
- // Text cache is durable only for verified accounts. Anonymous requests stay in warm memory.
+ // Text cache is durable only for authenticated accounts. Anonymous requests stay in warm memory.
  let owner:string|undefined;
  if(accountsConfigured())try{owner=(await accountIdentity())?.uid}catch{/* cache failure cannot block teaching */}
  const cacheKey=owner?promptKey('account:'+owner,operation,input):scope?promptKey(scope,operation,input):undefined;
@@ -46,7 +46,7 @@ async function local<T>(live:()=>Promise<T>,cached:()=>T|Promise<T>,source:strin
 }
 export async function GET(req:Request,{params}:{params:Promise<{action:string}>}){
  const {action}=await params;
- if(action==='status')return response({live:!demo(),demo:demo(),seedLanguages:11,configured:!demo(),verified:false},demo(),demo()?'Demo mode':'Sarvam configured');
+ if(action==='status')return response({live:!demo(),demo:demo(),seedLanguages:11,configured:!demo(),verified:false,release:process.env.VERCEL_GIT_COMMIT_SHA?.slice(0,12)||'local'},demo(),demo()?'Demo mode':'Sarvam configured');
  if(action==='skills'){try{return response(listSkills(lang(new URL(req.url).searchParams.get('language')||'en-IN')),true,'Localized seed content');}catch{return error('REQ_002');}}
  return error('REQ_006',404);
 }
@@ -89,9 +89,9 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   if(demo())return error('CUR_004',503);
   const ctx:Record<string,string>={};for(const k of ['experience','tools','time'])if(typeof d.context?.[k]==='string')ctx[k]=d.context[k].slice(0,350);
   const interactive=d.interactive===true;
-  if(interactive){const generated=await textResult(scope,'plan',{goal,language,ctx},()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam 105B',generated.hit);}
+  if(interactive){const generated=await textResult(scope,'plan',{goal,language,ctx},()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam',generated.hit);}
   const generated=await textResult(scope,'curriculum',{goal,language,ctx},()=>sarvam.curriculum(goal,language,ctx,scope));
-  return response(generated.data,false,'Sarvam 105B',generated.hit);
+  return response(generated.data,false,'Sarvam',generated.hit);
  }
  if(action==='coach'){const s=step(d.step),q=text(d.question),previous=typeof d.previous==='string'?d.previous.slice(0,1500):'';if(demo())return await local(()=>sarvam.coach(s,q,language,previous,scope),()=>demoCoach(s),'Sarvam 105B','Demo guidance',key('coach',{s,q,language,previous}));const result=await textResult(scope,'coach',{title:s.title,instruction:s.instruction,criterion:s.criterion,q,language,previous},()=>sarvam.coach(s,q,language,previous,scope));return response(result.data,false,'Sarvam',result.hit);}
  if(action==='speak'){const t=text(d.text,1500);return await local(()=>sarvam.speak(t,language),()=>offlineSpeak(t,language),'Bulbul','Offline synthesized voice',key('speak',{t,language}),true);}

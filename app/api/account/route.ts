@@ -1,4 +1,4 @@
-import {accountsConfigured,accountIdentity,publicAccount,AccountError,auth,ok,fail,sameOrigin} from '../../../lib/account';
+import {accountsConfigured,accountIdentity,publicAccount,AccountError,auth,ok,fail,sameOrigin,authFailure} from '../../../lib/account';
 import {readWorkspace} from '../../../lib/db';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -6,13 +6,17 @@ export const dynamic='force-dynamic';
 const offline=()=>process.env.DEMO_MODE==='true'||!process.env.SARVAM_API_KEY;
 export async function GET(){try{
  const account=await accountIdentity();
- return ok({configured:accountsConfigured(),account,offline:offline(),workspace:account?{account,...await readWorkspace(account.uid)}:null});
+ let workspace=null;
+ if(account)try{workspace={account,...await readWorkspace(account.uid)}}catch{console.warn('shagird_workspace_read_unavailable')}
+ return ok({configured:accountsConfigured(),account,offline:offline(),workspace});
 }catch(e){return fail(e)}}
 export async function POST(req:Request){
  try{
   sameOrigin(req);
   if(!accountsConfigured())throw new AccountError('AUTH_001','Cloud accounts are not configured.',503);
-  const data=await req.json(),a=await auth();
+  const data=await req.json().catch(()=>null);
+  if(!data||typeof data!=='object'||Array.isArray(data))throw new AccountError('AUTH_008','Invalid account request.');
+  const a=await auth();
   if(data.action==='logout'){const result=await a.signOut();if(result.error)throw new AccountError('AUTH_006','Could not sign out. Try again.',503);return ok({account:null})}
   if(data.action==='reset-password'){
    const token=typeof data.token==='string'?data.token:'',password=typeof data.password==='string'?data.password:'';
@@ -32,14 +36,17 @@ export async function POST(req:Request){
   if(data.action==='signup'){
    const name=typeof data.name==='string'?data.name.trim().slice(0,60):'';
    if(!name)throw new AccountError('AUTH_008','Enter your name.');
-   const r=await a.signUp.email({email,password,name,callbackURL:origin+'/'});
-   if(r.error)throw new AccountError('AUTH_005','Could not create an account. Try signing in or resetting your password.');
-   return ok({message:'Check your email to verify your account, then sign in.'})
+   const r=await a.signUp.email({email,password,name});
+   if(r.error)throw authFailure(r.error,true);
+   // The managed provider can either create a session or require verification.
+   // Do not assume verification is enabled or claim that an email was sent.
+   if(r.data?.token&&r.data.user)return ok({account:publicAccount(r.data.user)});
+   return ok({message:'Account created. Sign in to continue. If verification is required, follow the instructions sent to your email.'})
   }
   if(data.action==='login'){
    const r=await a.signIn.email({email,password,rememberMe:data.remember===true});
-   if(r.error||!r.data?.user)throw new AccountError('AUTH_003','Check your email and password. Verify your email first, or reset your password.',401);
-   if(!r.data.user.emailVerified){await a.signOut();return ok({message:'Verify your email address before signing in.'})}
+   if(r.error)throw authFailure(r.error);
+   if(!r.data?.user)throw new AccountError('AUTH_006','Could not establish a session. Please retry.',503);
    const account=publicAccount(r.data.user);return ok({account});
   }
   throw new AccountError('AUTH_008','Unknown account action.');
