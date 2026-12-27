@@ -31,7 +31,7 @@ async function textResult<T>(scope:string|undefined,operation:string,input:unkno
   read:()=>getCachedResponse<T>(owner!,cacheKey),
   write:(data:T)=>after(async()=>{try{await putCachedResponse(owner!,cacheKey,data)}catch{/* optional cache */}})
  }:undefined;
- return getTiered(privateCache,cacheKey,load,persistent);
+ const result=await getTiered(privateCache,cacheKey,load,persistent);if(process.env.SARVAM_LOG_USAGE==='true')console.info('shagird_cache_usage',{operation,hit:result.hit,kind:'text'});return result;
 }
 async function local<T>(live:()=>Promise<T>,cached:()=>T|Promise<T>,source:string,cacheSource='Demo guidance',key?:string,allowOfflineFallback=false){
  if(demo()){const result=await privateCache.get(key?'offline:'+key:undefined,async()=>cached());return response(result.data,true,cacheSource,result.hit);}
@@ -46,7 +46,7 @@ async function local<T>(live:()=>Promise<T>,cached:()=>T|Promise<T>,source:strin
 }
 export async function GET(req:Request,{params}:{params:Promise<{action:string}>}){
  const {action}=await params;
- if(action==='status')return response({live:!demo(),demo:demo(),seedLanguages:11,configured:!demo(),verified:false,release:process.env.VERCEL_GIT_COMMIT_SHA?.slice(0,12)||'local'},demo(),demo()?'Demo mode':'Sarvam configured');
+ if(action==='status')return response({live:!demo(),demo:demo(),seedLanguages:11,configured:!demo(),verified:false,release:process.env.VERCEL_GIT_COMMIT_SHA?.slice(0,12)||'local'},demo(),demo()?'Offline practice':'Online');
  if(action==='skills'){try{return response(listSkills(lang(new URL(req.url).searchParams.get('language')||'en-IN')),true,'Localized seed content');}catch{return error('REQ_002');}}
  return error('REQ_006',404);
 }
@@ -87,7 +87,7 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   if(seeded)return response(demoCurriculum(seeded,language),true,'Localized seed curriculum');
   const goal=text(d.goal,180);
   if(demo())return error('CUR_004',503);
-  const ctx:Record<string,string>={};for(const k of ['experience','tools','time'])if(typeof d.context?.[k]==='string')ctx[k]=d.context[k].slice(0,350);
+  const ctx:Record<string,string>={};for(const k of ['experience','tools','time','focus'])if(typeof d.context?.[k]==='string')ctx[k]=d.context[k].slice(0,k==='focus'?480:350);
   const interactive=d.interactive===true;
   if(interactive){const generated=await textResult(scope,'plan',{goal,language,ctx},()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam',generated.hit);}
   const generated=await textResult(scope,'curriculum',{goal,language,ctx},()=>sarvam.curriculum(goal,language,ctx,scope));

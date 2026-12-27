@@ -5,7 +5,7 @@ import {Button} from './ui/button';
 import {Badge} from './ui/badge';
 import {api} from '../lib/client';
 import type {Language} from '../lib/types';
-export default function AudioControl({text,language,onError,label='Listen to ustaad',auto=false,scope}:{text:string;language:Language;onError:(m:string)=>void;label?:string;auto?:boolean;scope?:string}){
+export default function AudioControl({text,language,onError,label='Listen',auto=false,scope}:{text:string;language:Language;onError:(m:string)=>void;label?:string;auto?:boolean;scope?:string}){
  const [audio,setAudio]=useState(''),[busy,setBusy]=useState(false),[playing,setPlaying]=useState(false),[cached,setCached]=useState(false);const player=useRef<HTMLAudioElement>(null),mounted=useRef(false),requestVersion=useRef(0),inFlight=useRef(false);
  useEffect(()=>{mounted.current=true;const stop=()=>{requestVersion.current++;inFlight.current=false;setBusy(false);player.current?.pause()};window.addEventListener('shagird-voice-start',stop);return()=>{mounted.current=false;window.removeEventListener('shagird-voice-start',stop)}},[]);
  useEffect(()=>{requestVersion.current++;inFlight.current=false;setBusy(false);setAudio('');setCached(false);setPlaying(false)},[text,language]);

@@ -1,7 +1,7 @@
 import { languages, type Language, type Skill, type Step, type Feedback, type Reflection, type Plan } from './types';
 
 export const MODELS = {
-  chat: 'sarvam-105b', speech: 'saaras:v4',
+  chat: 'sarvam-105b', conversation:'sarvam-105b-conversations', speech: 'saaras:v4',
   voice: 'bulbul:v4-flash', speaker: 'shubh_enhi_ads',
   vision: 'gemma4', translate: 'mayura:v1',
 } as const;
@@ -61,6 +61,7 @@ export function createSarvam(options: {
   // Optional models must be verified against the configured provider before enabling.
   const economy=process.env.SARVAM_ECONOMY_MODEL?.trim();
   const balanced=process.env.SARVAM_BALANCED_MODEL?.trim();
+  const conversation=process.env.SARVAM_CONVERSATIONS==='true'?MODELS.conversation:undefined;
   const health=new Map<string,{active:number;latency:number;failures:number;blockedUntil:number;calls:number;input:number;output:number;cached:number;estimatedCost:number}>();
   // Optional prices in INR per million tokens, maintained server-side (no stale hardcoded rates).
   let prices:Record<string,{input:number;output:number;cached:number}>={};
@@ -78,11 +79,11 @@ export function createSarvam(options: {
     const last=JSON.stringify(messages.slice(1));
     // Only short, low-risk follow-ups qualify for cheaper models.
     if(last.length>2400 || /danger|injur|electric|chemical|fire|medical|burn|poison|voltage|safety/i.test(last))return [model,MODELS.vision];
-    const options=[...new Set([economy,balanced,model].filter((m):m is string=>!!m))];
+    const options=[...new Set([economy,balanced,conversation,model].filter((m):m is string=>!!m))];
     const available=options.filter(m=>state(m).blockedUntil<=now());
     available.sort((a,b)=>{
       const priced=options.every(m=>price(m));
-      const score=(m:string)=>(priced?Math.min(20,(price(m)!.input+price(m)!.output)/25):options.indexOf(m)*2)+state(m).active*2+Math.min(state(m).latency/5000,3)+state(m).failures*2;
+      const score=(m:string)=>(priced?Math.min(20,(price(m)!.input*0.8+price(m)!.output*0.2)/10):options.indexOf(m)*2)+state(m).active*2+Math.min(state(m).latency/5000,3)+state(m).failures*2;
       return score(a)-score(b);
     });
     const first=available[0]??model;
@@ -110,10 +111,10 @@ export function createSarvam(options: {
       compatibilityUntil.set(signature,now()+10*60_000);
     }
     if(process.env.SARVAM_LOG_USAGE==='true'&&result?.usage)console.info('shagird_model_usage',{operation,model,promptTokens:result.usage.prompt_tokens,outputTokens:result.usage.completion_tokens,cachedTokens:result.usage.prompt_tokens_details?.cached_tokens??0,durationMs:Math.round(performance.now()-started)});
-    if(result?.choices?.[0]?.finish_reason==='length')throw new SarvamError('API_008');
     const h=state(model),u=result?.usage,input=Math.max(0,u?.prompt_tokens||0),output=Math.max(0,u?.completion_tokens||0),cached=Math.min(input,Math.max(0,u?.prompt_tokens_details?.cached_tokens||0)),p=price(model);
     h.calls++;h.input+=input;h.output+=output;h.cached+=cached;if(p)h.estimatedCost+=((input-cached)*p.input+cached*p.cached+output*p.output)/1_000_000;
     if(process.env.SARVAM_LOG_USAGE==='true')console.info('shagird_router_metrics',{model,operation,calls:h.calls,estimatedINR:p?h.estimatedCost:null,active:h.active});
+    if(result?.choices?.[0]?.finish_reason==='length')throw new SarvamError('API_008');
     const value = clean(result?.choices?.[0]?.message?.content, 24000);
     if (!value) throw new SarvamError('API_005');
     return value;
@@ -148,11 +149,11 @@ export function createSarvam(options: {
     for (let attempt = 0; attempt < 2; attempt++) {
     try {
     const raw = await chat([{ role:'system', content:safety +
-      (interactive?' If the goal is vague, aspirational or not actionable, return JSON {"question":"one short clarifying question","suggestions":["three concrete safe practical skills"]} instead of inventing a curriculum. ':' ') + ' Design a low-risk practical apprenticeship with exactly 4 progressive steps. Return only JSON, no markdown or surrounding prose. All keys MUST be in English; values must be strings in the requested language. Use this precise shape: {"title":"skill name","description":"one sentence","duration":"estimated time with unit","materials":["one material"],"reflection":"one question","steps":[{"title":"step name","instruction":"action to perform","criterion":"visible criterion","question":"understanding check"}]}. Repeat the step object exactly 4 times, with distinct content. Never nest the curriculum or omit keys. Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Keep titles under 8 words, instructions under 65 words and criteria under 30 words.' },
+      (interactive&&!context.focus?' If the goal is vague, aspirational or not actionable, return JSON {"question":"one short clarifying question","suggestions":["three concrete safe practical skills"]} instead of inventing a curriculum. ':' ') + ' Design a low-risk practical course with exactly 4 progressive steps. Preserve the original goal, incorporating every focus topic when provided. Interpret the time field as daily practice time, not the total course duration. Return only JSON, no markdown or surrounding prose. All keys MUST be in English; values must be strings in the requested language. Use this precise shape: {"title":"skill name","description":"one sentence","duration":"estimated time with unit","materials":["one material"],"reflection":"one question","steps":[{"title":"step name","instruction":"action to perform","criterion":"visible criterion","question":"understanding check"}]}. Repeat the step object exactly 4 times, with distinct content. Never nest the curriculum or omit keys. Criteria must be visibly checkable; do not fabricate evidence. If unsafe return {"refused":true}. Keep titles under 8 words, instructions under 65 words and criteria under 30 words.' },
       {role:'user',content:JSON.stringify({goal,language:languages[language],context, repair: attempt ? 'Previous output was invalid. Return a complete JSON object using the requested schema.' : undefined})}],attempt===0?MODELS.chat:MODELS.vision,true,4200,interactive?'plan':'curriculum',scope);
     const p=jsonObject(raw);
     if(p.refused===true)throw new SarvamError('CUR_003',400);
-    if(interactive&&clean(p.question,400)&&Array.isArray(p.suggestions)){const suggestions=p.suggestions.map(x=>clean(x,150)).filter(Boolean).slice(0,3);if(suggestions.length)return {kind:'clarify',question:clean(p.question,400),suggestions};}
+    if(interactive&&!context.focus&&clean(p.question,400)&&Array.isArray(p.suggestions)){const suggestions=p.suggestions.map(x=>clean(x,150)).filter(Boolean).slice(0,3);if(suggestions.length)return {kind:'clarify',question:clean(p.question,400),suggestions};}
     if(!Array.isArray(p.steps)||p.steps.length<3||p.steps.length>7)throw new SarvamError('CUR_001');
     const steps=p.steps.map((value:unknown)=>{ const x = value && typeof value === 'object' ? value as Record<string,unknown> : {}; return ({title:clean(x.title,160),instruction:clean(x.instruction,1000),criterion:clean(x.criterion,500),question:clean(x.question,300),exampleReply:clean(x.instruction,350),exampleFeedback:clean(x.criterion,350)}); });
     if(steps.some(s=>Object.values(s).some(v=>!v)))throw new SarvamError('CUR_002');
@@ -178,17 +179,21 @@ export function createSarvam(options: {
     const form = new FormData();
     form.append('file', audio); form.append('model', MODELS.speech);
     form.append('language_code', language); form.append('mode', 'transcribe');
+    const started=performance.now();
     const data = await request<{ transcript?: string }>('/speech-to-text', form);
+    if(process.env.SARVAM_LOG_USAGE==='true')console.info('shagird_speech_usage',{operation:'transcribe',model:MODELS.speech,uploadBytes:audio.size,durationMs:Math.round(performance.now()-started),audioSeconds:null});
     const text = clean(data.transcript, 1500);
     if (!text) throw new SarvamError('STT_001');
     return { text };
   }
 
   async function speak(text: string, language: Language) {
+    const started=performance.now();
     const data = await request<{ audios?: string[] }>('/text-to-speech', {
       text, language_code:language, model:MODELS.voice, speaker:MODELS.speaker,
       output_audio_codec:'mp3',
     });
+    if(process.env.SARVAM_LOG_USAGE==='true')console.info('shagird_speech_usage',{operation:'speak',model:MODELS.voice,characters:Array.from(text).length,durationMs:Math.round(performance.now()-started)});
     if (!data.audios?.[0]) throw new SarvamError('TTS_001');
     return {audio:data.audios[0],mime:'audio/mpeg'};
   }

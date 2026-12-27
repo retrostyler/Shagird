@@ -19,7 +19,7 @@ async function request<T>(path:string,data:unknown,scope?:string):Promise<Extrac
 export async function api<T>(path:string,data:unknown,scope?:string):Promise<Extract<ApiResult<T>,{ok:true}>>{
  if(!['speak','curriculum','translate-skill'].includes(path))return request<T>(path,data,scope);
  if(path!=='speak'){
-  const k=JSON.stringify(['v7',path,data]),generation=cacheGeneration;
+  const k=JSON.stringify(['v8',path,data]),generation=cacheGeneration;
   if(persistentGuest){const hit=await readLocal<Extract<ApiResult<T>,{ok:true}>>(k);if(hit&&generation===cacheGeneration)return {...hit,cacheHit:true}}
   const result=await request<T>(path,data,scope);
   if(persistentGuest&&generation===cacheGeneration)void writeLocal(k,result);
@@ -31,7 +31,7 @@ export async function api<T>(path:string,data:unknown,scope?:string):Promise<Ext
  if(hit)return {...hit.value,cacheHit:true} as Extract<ApiResult<T>,{ok:true}>;
  const pending=voicePending.get(key);
  if(pending)return {...await pending,cacheHit:true} as Extract<ApiResult<T>,{ok:true}>;
- const promise=(async()=>{const durableKey=JSON.stringify(['v7',path,data]);if(persistentGuest){const cached=await readLocal<Success>(durableKey);if(cached&&generation===cacheGeneration)return {...cached,cacheHit:true}}const result=await request<unknown>(path,data,scope);if(persistentGuest&&!result.cached&&generation===cacheGeneration)void writeLocal(durableKey,result);return result})();voicePending.set(key,promise);
+ const promise=(async()=>{const durableKey=JSON.stringify(['v8',path,data]);if(persistentGuest){const cached=await readLocal<Success>(durableKey);if(cached&&generation===cacheGeneration)return {...cached,cacheHit:true}}const result=await request<unknown>(path,data,scope);if(persistentGuest&&!result.cached&&generation===cacheGeneration)void writeLocal(durableKey,result);return result})();voicePending.set(key,promise);
  try{const value=await promise,size=JSON.stringify(value).length;
   // Only successful live voice: transient offline fallbacks must be retryable.
   if(!value.cached&&generation===cacheGeneration&&size<3_000_000){while(voiceBytes+size>6_000_000||voiceCache.size>=12){const oldest=voiceCache.keys().next().value;if(!oldest)break;voiceBytes-=voiceCache.get(oldest)!.size;voiceCache.delete(oldest)}voiceCache.set(key,{value,size,expires:now+600_000});voiceBytes+=size}

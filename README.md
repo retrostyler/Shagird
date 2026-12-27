@@ -189,3 +189,13 @@ Interactive plan generation requests clarification when a goal is broad, preview
 ### Release recovery
 
 The public `/api/status` endpoint includes the deployed commit prefix (`release`). It reports configuration, not live provider verification. If curriculum generation fails, the learner can explicitly choose a localized saved practice lesson; cached guidance is not live vision evidence. The account route uses managed Neon sessions by user ID and never fabricates a successful registration or verification. Account and provider diagnostics contain fixed status categories rather than raw provider responses.
+
+## Mobile and efficiency refinement
+
+- Responsive layout switches to a fixed safe-area-aware navigation bar on handheld screens, with a compact header and stacked learning panels.
+- Plan clarification preserves the original goal and sends the selected focus topics together. Daily practice time is separate from total course duration.
+- Typed mentor replies no longer generate speech automatically unless hands-free mode is enabled. Reading a reply does not incur a TTS request; pressing Listen does. Existing scoped caches remain in place.
+- Set `SARVAM_CONVERSATIONS=true` to trial the Sarvam conversational model for eligible short, low-risk questions. Keep it disabled until the multilingual live benchmark passes.
+- `SARVAM_LOG_USAGE=true` enables structured server-only model, cache and audio-volume logs. Truncated billed completions count in usage totals. Audio upload bytes are not audio duration and cannot establish STT charges; TTS character counts are estimates, not invoice totals. No request text or audio content is included in the new telemetry.
+- The current browser reminders run while the app is open, including when it returns to the foreground. Calendar export remains the closed-app alternative; true scheduled background Web Push requires subscriptions, VAPID credentials, and a scheduler and is not part of this increment.
+- Next: production usage reconciliation, multilingual model benchmark, schema-constrained generation, scoped semantic caching, durable usage aggregation, and real-device mobile QA. Do not claim cost savings before measuring them.
