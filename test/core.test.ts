@@ -26,7 +26,7 @@ test('malformed route requests fail safely',async()=>{assert.equal((await post('
 test('curriculum repairs incomplete steps and disables default reasoning',async()=>{
  let requests=0;
  const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
-  const body=JSON.parse(String(init?.body));if(requests===0){assert.equal(body.reasoning_effort,null);assert.equal(body.model,MODELS.chat)}else{assert.equal(body.reasoning_effort,undefined);assert.equal(body.model,MODELS.vision)}requests++;
+  const body=JSON.parse(String(init?.body));if(requests===0){assert.equal(body.reasoning_effort,'none');assert.equal(body.model,MODELS.chat)}else{assert.equal(body.reasoning_effort,undefined);assert.equal(body.model,MODELS.vision)}requests++;
   const value=requests===1?{steps:[null]}:{...chai,steps:chai.steps.slice(0,4)};
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]});
  }});

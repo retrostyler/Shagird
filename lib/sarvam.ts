@@ -88,28 +88,36 @@ export function createSarvam(options: {
       return score(a)-score(b);
     });
     const first=available[0]??model;
-    return first===model?[model,MODELS.vision]:[first,model];
+    return [...new Set([first,model,MODELS.vision])];
   }
 
   async function chatOnce(messages: {role:string;content:unknown}[], model: string = MODELS.chat, structured = false, maxTokens = 1000, operation='general', scope?:string) {
     const started=performance.now();
-    const send = (compatibility=false) => request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>('/v2/chat/completions', {
+    const send = (compatibility=false,legacy=false) => request<{ choices?: { finish_reason?:string; message?: { content?: string } }[]; usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}} }>(legacy?'/v1/chat/completions':'/v2/chat/completions', {
       model, messages, max_tokens: maxTokens,
+      ...(legacy&&model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:null}:{}),
       ...(!compatibility?{temperature:0.2}:{}),
-      ...(!compatibility&&model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:null}:{}),
+      ...(!compatibility&&model===MODELS.chat&&process.env.SARVAM_DISABLE_REASONING!=='false'?{reasoning_effort:'none'}:{}),
       ...(!compatibility&&model===MODELS.chat&&process.env.SARVAM_PROMPT_CACHE==='true'?{prompt_cache_key:PROMPT_VERSION+':'+operation}:{}),
-      ...(structured && !compatibility ? { response_format: { type: 'json_object' } } : {}),
-    },!compatibility&&model===MODELS.vision&&validScope(scope)?{'x-session-affinity':scope!}:{},operation==='vision'||operation==='vision-feedback'?8500:13000);
+      ...(structured && !compatibility ? { response_format: operation==='reflection'?{type:'json_schema',json_schema:{name:'reflection',strict:true,schema:{type:'object',properties:{feedback:{type:'string'},nextPractice:{type:'string'}},required:['feedback','nextPractice'],additionalProperties:false}}}:{type:'json_object'} } : {}),
+    },!compatibility&&model===MODELS.vision&&validScope(scope)?{'x-session-affinity':scope!}:{},['coach','reflection'].includes(operation)?8000:operation==='vision'||operation==='vision-feedback'?8500:13000);
     const signature=model+':'+(structured?'json':'text');
     const learned=(compatibilityUntil.get(signature)??0)>now();
     let result: Awaited<ReturnType<typeof send>>;
-    try { result=await send(learned); }
-    catch(error) {
-      if(!compatible(error)||learned)throw error;
-      // A single minimal payload retry: drop all optional provider-specific fields.
-      console.warn('shagird_chat_compatibility_retry',{model,operation});
-      result=await send(true);
-      compatibilityUntil.set(signature,now()+10*60_000);
+    try {
+      try { result=await send(learned); }
+      catch(error) {
+        if(!compatible(error)||learned)throw error;
+        // A single minimal payload retry: drop all optional provider-specific fields.
+        console.warn('shagird_chat_compatibility_retry',{model,operation});
+        result=await send(true);
+        compatibilityUntil.set(signature,now()+10*60_000);
+      }
+    }catch(error){
+      // V1 is documented for Sarvam text models only, never for Gemma or optional models.
+      if(!['coach','reflection'].includes(operation)||model!==MODELS.chat||!(error instanceof UpstreamError)||error.code!=='API_009')throw error;
+      console.warn('shagird_chat_legacy_retry',{model,operation});
+      result=await send(true,true);
     }
     if(process.env.SARVAM_LOG_USAGE==='true'&&result?.usage)console.info('shagird_model_usage',{operation,model,promptTokens:result.usage.prompt_tokens,outputTokens:result.usage.completion_tokens,cachedTokens:result.usage.prompt_tokens_details?.cached_tokens??0,durationMs:Math.round(performance.now()-started)});
     const h=state(model),u=result?.usage,input=Math.max(0,u?.prompt_tokens||0),output=Math.max(0,u?.completion_tokens||0),cached=Math.min(input,Math.max(0,u?.prompt_tokens_details?.cached_tokens||0)),p=price(model);
@@ -121,7 +129,7 @@ export function createSarvam(options: {
     return value;
   }
 
-  async function chat(messages:{role:string;content:unknown}[],model:string=MODELS.chat,structured=false,maxTokens=1000,operation='general',scope?:string){
+  async function chat(messages:{role:string;content:unknown}[],model:string=MODELS.chat,structured=false,maxTokens=1000,operation='general',scope?:string,validate?:(value:string)=>void){
     const models=candidates(operation,model,messages);
     for(let i=0;i<models.length;i++){
       const selected=models[i],h=state(selected),start=now();
@@ -131,11 +139,12 @@ export function createSarvam(options: {
         const prompt=routed?messages.map((m,i)=>i===0?{...m,content:String(m.content)+' If the answer needs complex reasoning, missing facts, safety judgment, or cannot be grounded in the lesson, return exactly ESCALATE; otherwise answer normally.'}:m):messages;
         const value=await chatOnce(prompt,selected,structured,maxTokens,operation,scope);
         if(routed&&/^ESCALATE[.!\s]*$/i.test(value))continue;
+        validate?.(value);
         h.failures=0;h.blockedUntil=0;
         return value;
       }catch(error){
         if(!(error instanceof SarvamError))throw error;
-        const retryable=recoverable(error);
+        const retryable=recoverable(error)||(operation==='reflection'&&error.code==='REF_001');
         if(retryable){h.failures++;if(h.failures>=2)h.blockedUntil=now()+60_000;}
         if(!retryable||i===models.length-1)throw error;
       }finally{
@@ -172,7 +181,7 @@ export function createSarvam(options: {
   async function curriculum(goal:string,language:Language,context:Record<string,string>={},scope?:string):Promise<Skill>{const result=await plan(goal,language,context,scope,false);if(result.kind==='ready')return result.skill;throw new SarvamError('CUR_001');}
 
   async function coach(step: Step, question: string, language: Language, previous: string = '', scope?:string) {
-    const answer=await chat([{role:'system',content:safety+' Answer the practical question in no more than 3 short sentences. Give one concrete next action. Use the supplied lesson as grounding, distinguish observation from inference, and ask a clarifying question rather than guessing. Never invent quantities, unseen results or sources.'},{role:'user',content:JSON.stringify({language:languages[language],lesson:{title:step.title,instruction:step.instruction,criterion:step.criterion}})},{role:'user',content:JSON.stringify({previous,question})}],MODELS.chat,false,1200,'coach',scope);
+    const answer=await chat([{role:'system',content:safety+' Answer the practical question in no more than 3 short sentences. Give one concrete next action. Use the supplied lesson as grounding, distinguish observation from inference, and ask a clarifying question rather than guessing. Never invent quantities, unseen results or sources.'},{role:'user',content:JSON.stringify({language:languages[language],lesson:{title:step.title,instruction:step.instruction,criterion:step.criterion},previous,question})}],MODELS.chat,false,1200,'coach',scope);
     return {answer:clean(answer,700)};
   }
 
@@ -224,10 +233,15 @@ export function createSarvam(options: {
   }
 
   async function reflect(skill: Skill, answer: string, scope?:string): Promise<Reflection> {
-    const raw=await chat([{role:'system',content:safety+' Respond to the learner’s final reflection in 2 short sentences. Identify one concrete improvement and one next practice exercise. Return JSON {feedback,nextPractice}. Do not claim practical mastery.'},{role:'user',content:JSON.stringify({skill:skill.title,question:skill.reflection,answer,language:languages[skill.language]})}],MODELS.chat,true,1400,'reflection',scope);
-    const p=jsonObject(raw);
-    if(!clean(p.feedback)||!clean(p.nextPractice))throw new SarvamError('REF_001');
-    return {feedback:clean(p.feedback,400),nextPractice:clean(p.nextPractice,400)};
+    function parseReflection(raw:string):Reflection {
+      const p=jsonObject(raw);
+      // Accept the common snake_case spelling from models without structured-output support.
+      const feedback=clean(p.feedback,400),nextPractice=clean(p.nextPractice,400)||clean(p.next_practice,400);
+      if(!feedback||!nextPractice)throw new SarvamError('REF_001');
+      return {feedback,nextPractice};
+    }
+    const raw=await chat([{role:'system',content:safety+' Respond to the learner’s final reflection. Identify one concrete improvement and one next practice exercise. Return only a JSON object with exactly two English keys: {"feedback":"one short sentence about the learner answer","nextPractice":"one specific next exercise"}. Both values must be non-empty strings in the requested language. Do not translate the keys. Do not claim practical mastery.'},{role:'user',content:JSON.stringify({skill:skill.title,question:skill.reflection,answer,language:languages[skill.language]})}],MODELS.chat,true,1400,'reflection',scope,parseReflection);
+    return parseReflection(raw);
   }
 
   async function translateSkill(skill:Skill,language:Language,scope?:string):Promise<Skill>{
