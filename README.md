@@ -8,6 +8,19 @@ Shagird is a voice-and-vision apprenticeship room for learning practical skills 
 
 Start by entering a practical goal and choosing one of ten Indian languages (or English). Personalize your materials and time if needed, listen to a mentor, ask a spoken question, show a photo of your work, receive a concrete correction, and reflect on what you learned. Three seed projects remain available only in the offline practice selector. A local or signed-in learning record preserves your practice and distinguishes actual photo reviews from self-reported or cached practice.
 
+## Hackathon release — feature freeze
+
+The mobile-first application on `main` is the release baseline. Only verified bug fixes, security updates and release maintenance should be added until after the hackathon.
+
+- Reviewed application commit: [`74760a052a3b`](https://github.com/retrostyler/Shagird/commit/74760a052a3b4103135b8edd57c22c1d8fa071df).
+- [GitHub Actions build and test](https://github.com/retrostyler/Shagird/actions/runs/52157834233): dependency installation, TypeScript, 57/57 tests and production build passed.
+- Vercel reported successful deployment for that application commit. [Open SHAAGIRD](https://shaagird.vercel.app/).
+- Production database inspection on 2026-12-29 confirmed all three application tables exist, with forced row-level security and owner policies. Managed Better Auth email/password and the production origin are configured; email verification is currently disabled.
+- Before claiming live end-to-end verification, check [release status](https://shaagird.vercel.app/api/status) and exercise a real custom course, microphone question, online narration, photo review, course resume and optional account sign-in on a phone. A successful build or configured status alone does not prove that the live Sarvam key and every model are working.
+- Guest practice remains usable without an account. Browser reminders work while open, with calendar export for closed-app reminders. No background push scheduler is shipped.
+
+For recovery, select an explicitly labeled offline lesson if the mentor provider is unavailable. Report reproducible defects with the displayed error code and release prefix; do not include credentials, recordings or photographs. Roll back to the last verified Vercel deployment if a subsequent application release introduces a regression.
+
 ## Architecture
 
 ```
@@ -54,9 +67,9 @@ Open http://localhost:3000.
 | `MAX_API_CALLS` | Hourly per-process call budget (default 250 for live app; seed script default 2500). Not a distributed billing cap. |
 | `SARVAM_LOG_USAGE` | Set to `true` to log model, operation and aggregate cached/input token counts and latency (no prompt or learner content). |
 
-Set server environment variables in your own Vercel project if deploying. Do not prefix the key with NEXT_PUBLIC_. No Vercel configuration or deployment is performed by this repository. Every API action uses Node runtime and a 60-second limit. Production build: `npm run build`; local production server: `npm start`.
+Set server environment variables in your own Vercel project if deploying. Do not prefix the key with NEXT_PUBLIC_. The existing GitHub-to-Vercel integration deploys the application; server configuration is managed in Vercel rather than committed to this repository. Every API action uses Node runtime and a 60-second limit. Production build: `npm run build`; local production server: `npm start`.
 
-**Live demo (existing production URL):** https://shaagird.vercel.app/ — check that the latest reviewed release is deployed before recording or submitting.
+**Live demo:** https://shaagird.vercel.app/ — use `/api/status` to check the deployed release prefix before recording or submitting.
 
 ## Sarvam integrations
 
@@ -101,6 +114,7 @@ Errors returned by API routes include a stable `code` and readable `error` strin
 | API_001 / API_007 | Missing configuration / provider authentication. Administrator checks server credentials. |
 | API_002 / API_003 / API_006 | Request limit / timeout / provider unavailable. Wait or use clearly marked cached guidance. |
 | API_004 / API_005 / API_008 | Invalid response / empty answer / truncated output. Regenerate within the bounded retry policy. |
+| API_009 / API_010 | Provider rejected the request / provider billing or credits issue. Retry only when appropriate or choose saved practice. |
 | STT_001 / TTS_001 | Missing transcript / audio. Record again, type, or read the text. |
 | VIS_001 / REF_001 / LANG_001 | Incomplete photo, reflection, or translation result. Retry the relevant action. |
 | REQ_001 / REQ_002 / REQ_003 | Invalid text, language, or step/skill. Correct input or restart the lesson. |
@@ -115,7 +129,7 @@ Provider contracts: [Chat completions](https://docs.sarvam.ai/api/token-factory/
 
 - Stable operation-specific prompt prefixes and versioned `prompt_cache_key` for Sarvam 105B; `x-session-affinity` for Gemma4 only, with the opaque apprenticeship UUID.
 - Unnecessary generated example replies are not requested; only real lesson instructions, criteria, questions, and reflection are generated. Recent coaching history is capped; no full journal or example fields are sent to the chat model.
-- Exact successful curriculum, coaching, narration, reflection, and repeat photo or transcription responses are reused for the same scope and inputs. Concurrent identical requests share a provider call. Warm cache keys are hashed and values are limited to 96 entries/12 MiB for ten minutes. Media bytes are never retained; only identical media digests and response values are cached in memory. The signed-in durable text cache is described below.
+- Exact successful curriculum, coaching, narration, reflection, and repeat photo responses are reused for the same scope and inputs. Microphone transcripts are not cached server-side. Concurrent identical requests share a provider call. Warm cache keys are hashed and values are limited to 96 entries/12 MiB for ten minutes. Media bytes are never retained; only identical media digests and response values are cached in memory. The signed-in durable text cache is described below.
 - `cacheHit` means genuine successful response reuse; `cached` continues to identify offline/demo content. Errors and refused or invalid curricula are not cached. No model output is put into a public HTTP/CDN cache.
 - Live speech uses compact MP3, offline speech WAV. Browser photos are resized on-device; no model request is sent before the learner asks for review. Voice replies are narrated on demand or for a newly received reply, not automatically for old conversation history.
 
@@ -170,7 +184,7 @@ The frontend uses Next.js 16 because the pinned Neon Auth SDK requires Next.js 1
 - One initial account/workspace/model-status request; a separate status endpoint remains for retries.
 - Versioned, canonical SHA-256 exact-input cache, 96 warm entries and 12 MiB. Coalesces simultaneous requests in the same process.
 - Authenticated plans, coaching and reflections use an indexed, UID-isolated Neon cache with a 24-hour reuse TTL (up to 100 entries per user). Expired entries are cleaned when that learner next writes; for global cleanup, schedule a privileged nightly deletion of expired cache entries on the dedicated DB. Cache lookup times out after 1.5 seconds; failure never blocks inference. Writes run after the response.
-- Narration has a bounded, in-memory browser cache cleared during account changes; duplicate uploads use content digests in the warm cache. No raw image/audio is persisted. No public CDN cache contains private responses.
+- Narration has a bounded, in-memory browser cache cleared during account changes; duplicate photo uploads use content digests in the warm cache. No raw image/audio is persisted. No public CDN cache contains private responses.
 - Stable Sarvam system prompts and versioned operation cache keys; actual provider cache reuse is dependent on the provider. Enable `SARVAM_LOG_USAGE=true` to observe cached token counts without logging learner content.
 - `npm test` covers local PostgreSQL table and policy behavior, safe guest mode, adapter behavior, and cache logic. Live Neon/Sarvam verification must be performed using your credentials.
 
@@ -200,7 +214,7 @@ The public `/api/status` endpoint includes the deployed commit prefix (`release`
 - Set `SARVAM_CONVERSATIONS=true` to trial the Sarvam conversational model for eligible short, low-risk questions. Keep it disabled until the multilingual live benchmark passes.
 - `SARVAM_LOG_USAGE=true` enables structured server-only model, cache and audio-volume logs. Truncated billed completions count in usage totals. Audio upload bytes are not audio duration and cannot establish STT charges; TTS character counts are estimates, not invoice totals. No request text or audio content is included in the new telemetry.
 - The current browser reminders run while the app is open, including when it returns to the foreground. Calendar export remains the closed-app alternative; true scheduled background Web Push requires subscriptions, VAPID credentials, and a scheduler and is not part of this increment.
-- Next: production usage reconciliation, multilingual model benchmark, schema-constrained generation, scoped semantic caching, durable usage aggregation, and real-device mobile QA. Do not claim cost savings before measuring them.
+- Post-release backlog (not shipped features): production usage reconciliation, multilingual model benchmark, schema-constrained generation, scoped semantic caching and durable usage aggregation. Real-device mobile QA remains a release verification task. Do not claim cost savings before measuring them.
 
 ### Shaagird brand and local-first course refinements
 
