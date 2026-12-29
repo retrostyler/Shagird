@@ -8,6 +8,7 @@ export const MODELS = {
 
 import { ShagirdError, type ErrorCode } from './errors';
 import { PROMPT_VERSION, validScope } from './cache';
+import {courseTranslationMatches,courseUsesLanguage} from './local-learning';
 export { ShagirdError as SarvamError };
 const SarvamError = ShagirdError;
 class UpstreamError extends ShagirdError {
@@ -230,13 +231,25 @@ export function createSarvam(options: {
   }
 
   async function translateSkill(skill:Skill,language:Language,scope?:string):Promise<Skill>{
-    if(skill.language===language)return skill;
+    if(skill.language===language&&courseUsesLanguage(skill,language))return skill;
     const {title,description,duration,materials,steps,reflection}=skill;
-    const raw=await chat([{role:'system',content:safety+' Translate the supplied curriculum faithfully into the requested language. Preserve every step, order, measurement, safety instruction and criterion. Do not add or remove content. Return JSON with title, description, duration, materials, steps (title,instruction,criterion,question), reflection.'},{role:'user',content:JSON.stringify({target:languages[language],title,description,duration,materials,steps:steps.map(({title,instruction,criterion,question})=>({title,instruction,criterion,question})),reflection})}],MODELS.chat,true,4200,'translate-skill',scope);
-    const p=jsonObject(raw);
-    if(!Array.isArray(p.steps)||p.steps.length!==steps.length||!Array.isArray(p.materials)||p.materials.length!==materials.length)throw new SarvamError('LANG_001');
-    const required=(v:unknown,max:number)=>{const t=clean(v,max);if(!t)throw new SarvamError('LANG_001');return t};
-    return {...skill,language,title:required(p.title,160),description:required(p.description,500),duration:required(p.duration,80),materials:p.materials.map(x=>required(x,100)),steps:p.steps.map(x=>{if(!x||typeof x!=='object')throw new SarvamError('LANG_001');const instruction=required(x.instruction,1000),criterion=required(x.criterion,500);return {title:required(x.title,160),instruction,criterion,question:required(x.question,300),exampleReply:instruction.slice(0,350),exampleFeedback:criterion.slice(0,350)}}),reflection:required(p.reflection,400),reflectionExample:required(p.reflection,400)};
+    const target=language==='od-IN'?'Odia (ଓଡ଼ିଆ)':languages[language];
+    const content={language:target,target:target,target_language_code:language,source_language_code:skill.language,title,description,duration,materials,steps:steps.map(({title,instruction,criterion,question})=>({title,instruction,criterion,question})),reflection};
+    const messages=[{role:'system',content:'You are a faithful professional translator. Translate ALL user-facing values into '+target+' ('+language+'). Use the native writing system of that language. Do not echo the source language. Preserve the exact number and order of steps and materials, measurements and safety instructions. Keep JSON keys in English. Return only JSON with title, description, duration, materials, steps (title,instruction,criterion,question), reflection.'},{role:'user',content:JSON.stringify(content)}];
+    for(const model of [MODELS.chat,MODELS.vision]){
+     try{
+      const p=jsonObject(await chatOnce(messages,model,true,4200,'translate-skill',scope));
+      if(!Array.isArray(p.steps)||p.steps.length!==steps.length||!Array.isArray(p.materials)||p.materials.length!==materials.length)throw new SarvamError('LANG_001');
+      const required=(v:unknown,max:number)=>{const t=clean(v,max);if(!t)throw new SarvamError('LANG_001');return t};
+      const translated:Skill={...skill,language,title:required(p.title,160),description:required(p.description,500),duration:required(p.duration,80),materials:p.materials.map(x=>required(x,100)),steps:p.steps.map(x=>{if(!x||typeof x!=='object')throw new SarvamError('LANG_001');const instruction=required(x.instruction,1000),criterion=required(x.criterion,500);return {title:required(x.title,160),instruction,criterion,question:required(x.question,300),exampleReply:instruction.slice(0,350),exampleFeedback:criterion.slice(0,350)}}),reflection:required(p.reflection,400),reflectionExample:required(p.reflection,400)};
+      if(!courseTranslationMatches(skill,translated,language))throw new SarvamError('LANG_001');
+      return translated;
+     }catch(error){
+      if(model===MODELS.vision||(!(error instanceof SarvamError)||(!recoverable(error)&&error.code!=='LANG_001')))throw error;
+      console.warn('shagird_translation_recovery',{category:error.code});
+     }
+    }
+    throw new SarvamError('LANG_001');
   }
 
   // Used by the build-time seed generator, not by the learning room.

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createSarvam,MODELS} from '../lib/sarvam';
 import {getSkill} from '../lib/skills';
 import {makeSession,advance,getWorkspace} from '../lib/learning';
+import {courseUsesLanguage,courseTranslationMatches} from '../lib/local-learning';
 import {calendarText} from '../lib/reminders';
 import {POST} from '../app/api/[action]/route';
 const chai=getSkill('chai','en-IN');
@@ -31,3 +32,26 @@ test('adaptive route falls back once from optional model and retains primary for
  }finally{if(prev===undefined)delete process.env.SARVAM_ECONOMY_MODEL;else process.env.SARVAM_ECONOMY_MODEL=prev}
 });
 test('cross-site AI requests are blocked',async()=>{const r=await POST(new Request('https://example.com/api/coach',{method:'POST',headers:{origin:'https://evil.example','content-type':'application/json'},body:'{}'}),{params:Promise.resolve({action:'coach'})});assert.equal(r.status,403)});
+
+test('translation rejects English returned with a Hindi language label',()=>{
+ const source={...chai,id:'custom',provenance:'generated' as const};
+ assert.equal(courseUsesLanguage({...source,language:'hi-IN'},'hi-IN'),false);
+ assert.equal(courseTranslationMatches(source,{...source,language:'hi-IN'},'hi-IN'),false);
+});
+test('translation retries a source-language echo with one alternate model',async()=>{
+ const seen:string[]=[];const hi=getSkill('chai','hi-IN');
+ const source={...chai,id:'custom',provenance:'generated' as const};
+ const adapter=createSarvam({key:'test',fetcher:async(_,init)=>{
+  const body=JSON.parse(String(init?.body));seen.push(body.model);
+  assert.match(body.messages[0].content,/hi-IN/);
+  const input=JSON.parse(body.messages[1].content);assert.equal(input.target_language_code,'hi-IN');assert.match(input.language,/Hindi/);
+  return Response.json({choices:[{message:{content:JSON.stringify(seen.length===1?source:hi)}}]});
+ }});
+ const out=await adapter.translateSkill(source,'hi-IN');
+ assert.deepEqual(seen,[MODELS.chat,MODELS.vision]);assert.equal(out.id,source.id);assert.equal(out.steps.length,source.steps.length);assert.ok(courseUsesLanguage(out,'hi-IN'));
+});
+test('translation fails rather than caching a mislabeled source-language course',async()=>{
+ const source={...chai,id:'custom',provenance:'generated' as const};let calls=0;
+ const adapter=createSarvam({key:'test',fetcher:async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify(source)}}]})}});
+ await assert.rejects(adapter.translateSkill(source,'hi-IN'),{code:'LANG_001'});assert.equal(calls,2);
+});

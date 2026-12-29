@@ -10,7 +10,7 @@ export function canonicalInput(value:unknown):unknown {
  return value;
 }
 export function promptKey(scope:string, operation:string, input:unknown):string {
- return createHash('sha256').update(JSON.stringify([PROMPT_VERSION,scope,operation,canonicalInput(input)])).digest('hex');
+ return createHash('sha256').update(JSON.stringify([operation==='translate-skill'?'shagird-translation-v2':PROMPT_VERSION,scope,operation,canonicalInput(input)])).digest('hex');
 }
 type Entry={value:unknown;expires:number;bytes:number};
 /** Warm-process cache. No persistence; exact request only, bounded memory and lifetime. */
