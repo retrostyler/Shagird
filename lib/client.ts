@@ -20,7 +20,7 @@ async function request<T>(path:string,data:unknown,scope?:string):Promise<Extrac
 export async function api<T>(path:string,data:unknown,scope?:string):Promise<Extract<ApiResult<T>,{ok:true}>>{
  if(!['speak','curriculum','translate-skill'].includes(path))return request<T>(path,data,scope);
  if(path!=='speak'){
-  const k=JSON.stringify(['v8',path,data]),generation=cacheGeneration;
+  const k=JSON.stringify([path==='translate-skill'?'v9':'v8',path,data]),generation=cacheGeneration;
   if(persistentGuest){const hit=await readLocal<Extract<ApiResult<T>,{ok:true}>>(k);if(hit&&generation===cacheGeneration)return {...hit,cacheHit:true}}
   const result=await request<T>(path,data,scope);
   if(persistentGuest&&generation===cacheGeneration)void writeLocal(k,result);

@@ -24,3 +24,26 @@ export function photoQualityHint(rgba:ArrayLike<number>,width:number,height:numb
  if(dark/count>.85&&total/count<38)return 'This photo looks very dark. Try better lighting before uploading.';
  if(bright/count>.85&&total/count>235)return 'This photo looks very bright. Check that the details are visible.';
 }
+
+/** Reject mislabeled translations, including provider output that remains in the source script.
+ * Technical terms and proper names may remain in English; instructional prose must use the target script.
+ * This is a script sanity check, not a substitute for linguistic review. */
+const languageScripts:Record<Language,RegExp>={
+ 'en-IN':/\p{Script=Latin}/u,'hi-IN':/\p{Script=Devanagari}/u,'mr-IN':/\p{Script=Devanagari}/u,
+ 'bn-IN':/\p{Script=Bengali}/u,'te-IN':/\p{Script=Telugu}/u,'ta-IN':/\p{Script=Tamil}/u,
+ 'gu-IN':/\p{Script=Gujarati}/u,'kn-IN':/\p{Script=Kannada}/u,'ml-IN':/\p{Script=Malayalam}/u,
+ 'pa-IN':/\p{Script=Gurmukhi}/u,'od-IN':/\p{Script=Oriya}/u,
+};
+export function courseUsesLanguage(skill:Skill,language:Language):boolean{
+ if(skill.language!==language)return false;
+ const script=languageScripts[language];
+ const fields=[skill.description,skill.reflection,...skill.steps.flatMap(s=>[s.instruction,s.criterion,s.question])];
+ return fields.every(value=>{
+  const letters=Array.from(value).filter(c=>/\p{L}/u.test(c));
+  return letters.length<5||letters.filter(c=>script.test(c)).length>=Math.ceil(letters.length*.35);
+ });
+}
+export function courseTranslationMatches(source:Skill,translated:Skill,language:Language):boolean{
+ if(source.id!==translated.id||source.steps.length!==translated.steps.length||source.materials.length!==translated.materials.length||!courseUsesLanguage(translated,language))return false;
+ return source.language===language||source.steps.some((s,i)=>s.instruction.trim()!==translated.steps[i].instruction.trim());
+}
