@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-export const PROMPT_VERSION = 'shagird-v8.0';
+export const PROMPT_VERSION = 'shagird-v8.1';
 export function validScope(value:unknown):string|undefined {
  return typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)?value:undefined;
 }
@@ -19,7 +19,7 @@ export function createPrivateCache({ttlMs=10*60_000,maxEntries=96,maxBytes=12*10
  let bytes=0,hits=0,misses=0,coalesced=0;
  function remove(key:string){const entry=cache.get(key);if(entry)bytes-=entry.bytes;cache.delete(key);}
  async function get<T>(key:string|undefined,load:()=>Promise<T>):Promise<{data:T;hit:boolean}>{
-  if(!key)return {data:await load(),hit:false};
+  if(!key||maxEntries<=0||maxBytes<=0||ttlMs<=0)return {data:await load(),hit:false};
   for(const [id,e] of cache)if(e.expires<=now())remove(id);
   const saved=cache.get(key);
   if(saved){cache.delete(key);cache.set(key,saved);hits++;return {data:structuredClone(saved.value) as T,hit:true};}

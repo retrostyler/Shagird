@@ -1,6 +1,7 @@
 import {requireIdentity,AccountError,ok,fail,sameOrigin} from '../../../lib/account';
 import {readWorkspace,saveLanguage,saveRecord,removeRecord} from '../../../lib/db';
 import {getWorkspace} from '../../../lib/learning';
+import {BodyError,readJsonObject} from '../../../lib/request-body';
 import {languages,type Language} from '../../../lib/types';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -9,7 +10,7 @@ const validId=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-
 export async function GET(){try{const account=await requireIdentity();return ok({account,...await readWorkspace(account.uid)})}catch(e){return fail(e)}}
 export async function POST(req:Request){
  try{
-  sameOrigin(req);const u=await requireIdentity(),d=await req.json();
+  sameOrigin(req);const u=await requireIdentity(),d=await readJsonObject(req,800000);
   if(d.action==='language'){
    if(typeof d.language!=='string'||!Object.hasOwn(languages,d.language))throw new AccountError('REC_001','Invalid teaching language.');
    await saveLanguage(u.uid,d.language as Language);return ok({});
@@ -21,5 +22,5 @@ export async function POST(req:Request){
    await saveRecord(u.uid,session);return ok({});
   }
   throw new AccountError('REC_001','Invalid learning record action.');
- }catch(e){return fail(e)}
+ }catch(e){return fail(e instanceof BodyError?new AccountError('REC_001','Invalid or oversized learning record.',e.kind==='too-large'?413:400):e)}
 }

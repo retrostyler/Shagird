@@ -47,7 +47,10 @@ test('Sarvam uses stable operation cache keys and Gemma-only session affinity',a
  await adapter.coach(step,'First?','en-IN','',scope);await adapter.coach(step,'Second?','en-IN','First answer',scope);
  await adapter.vision(new File(['image'],'test.jpg',{type:'image/jpeg'}),step,'en-IN',scope);
  assert.equal(requests[0].body.prompt_cache_key,requests[1].body.prompt_cache_key);
- assert.deepEqual(requests[0].body.messages.slice(0,2),requests[1].body.messages.slice(0,2));
+ assert.deepEqual(requests[0].body.messages[0],requests[1].body.messages[0]);
+ assert.equal(requests[0].body.messages.length,2);assert.equal(requests[1].body.messages.length,2);
+ const first=JSON.parse(requests[0].body.messages[1].content),second=JSON.parse(requests[1].body.messages[1].content);
+ assert.deepEqual(first.lesson,second.lesson);assert.notEqual(first.question,second.question);
  assert.equal(requests[0].headers.has('x-session-affinity'),false);
  assert.equal(requests[2].headers.get('x-session-affinity'),scope);
  assert.equal(requests[2].body.prompt_cache_key,undefined);

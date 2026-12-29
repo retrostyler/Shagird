@@ -1,5 +1,6 @@
 import {accountsConfigured,accountIdentity,publicAccount,AccountError,auth,ok,fail,sameOrigin,authFailure} from '../../../lib/account';
 import {readWorkspace} from '../../../lib/db';
+import {BodyError,readJsonObject} from '../../../lib/request-body';
 export const runtime='nodejs';
 export const maxDuration=60;
 export const dynamic='force-dynamic';
@@ -14,8 +15,7 @@ export async function POST(req:Request){
  try{
   sameOrigin(req);
   if(!accountsConfigured())throw new AccountError('AUTH_001','Cloud accounts are not configured.',503);
-  const data=await req.json().catch(()=>null);
-  if(!data||typeof data!=='object'||Array.isArray(data))throw new AccountError('AUTH_008','Invalid account request.');
+  const data=await readJsonObject(req,16000);
   const a=await auth();
   if(data.action==='logout'){const result=await a.signOut();if(result.error)throw new AccountError('AUTH_006','Could not sign out. Try again.',503);return ok({account:null})}
   if(data.action==='reset-password'){
@@ -28,7 +28,8 @@ export async function POST(req:Request){
   const origin=new URL(req.url).origin;
   if(data.action==='reset'){
    const r=await a.requestPasswordReset({email,redirectTo:origin+'/reset-password'});
-   if(r.error&&r.error.status>=500)throw new AccountError('AUTH_006','Could not request a reset. Try again.',503);
+   if(r.error?.status===429)throw new AccountError('AUTH_010','Too many account requests. Wait a moment and try again.',429);
+   if(r.error&&(r.error.status??500)>=500)throw new AccountError('AUTH_006','Could not request a reset. Try again.',503);
    return ok({message:'If the account exists, a password reset link has been sent.'});
   }
   const password=typeof data.password==='string'?data.password:'';
@@ -50,5 +51,5 @@ export async function POST(req:Request){
    const account=publicAccount(r.data.user);return ok({account});
   }
   throw new AccountError('AUTH_008','Unknown account action.');
- }catch(e){return fail(e)}
+ }catch(e){return fail(e instanceof BodyError?new AccountError('AUTH_008','Invalid or oversized account request.',e.kind==='too-large'?413:400):e)}
 }

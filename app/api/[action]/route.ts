@@ -7,6 +7,7 @@ import { getSkill,seedIds,listSkills } from '../../../lib/skills';
 import { demoCoach,demoCurriculum,demoPhoto,demoReflection,demoTranscript,offlineSpeak } from '../../../lib/demo';
 import { createPrivateCache, getTiered, promptKey, validScope } from '../../../lib/cache';
 import { errors, classify, type ErrorCode } from '../../../lib/errors';
+import {BodyError,readJsonObject,readMultipart} from '../../../lib/request-body';
 import { languages,type Language,type SkillId,type Step,type Skill } from '../../../lib/types';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -59,10 +60,11 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
  if(!['curriculum','coach','understanding','transcribe','speak','vision','reflect','translate-skill'].includes(action))return error('REQ_006',404);
  const now=Date.now(),ip=req.headers.get('x-real-ip')||req.headers.get('x-forwarded-for')?.split(',')[0]||'local';
  for(const [k,v] of rate)if(now-v.start>60000)rate.delete(k);
+ if(!rate.has(ip)&&rate.size>=4096)return error('API_002',429);
  const r=rate.get(ip)||{start:now,count:0};r.count++;rate.set(ip,r);if(r.count>35)return error('API_002',429);
  if(Number(req.headers.get('content-length')||0)>4*1024*1024)return error('REQ_005',413);
  if(action==='vision'||action==='transcribe'){
-  const f=await req.formData(),language=lang(f.get('language')),s=step(JSON.parse(String(f.get('step')||'{}'))),file=f.get('file');
+  const f=await readMultipart(req,4*1024*1024),language=lang(f.get('language')),s=step(JSON.parse(String(f.get('step')||'{}'))),file=f.get('file');
   if(action==='vision'&&f.get('sample')==='true'&&demo())return response(demoPhoto(s,language),true,'Cached example');
   if(!(file instanceof Blob)||file.size===0||file.size>3*1024*1024)return error('REQ_004');
   const upload=file as File;
@@ -74,7 +76,7 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   if(!/^(audio\/|video\/webm|video\/mp4)/.test(upload.type))return error('REQ_004');
   return await local(()=>sarvam.transcribe(upload,language),()=>demoTranscript(s),'Saaras','Sample transcript',undefined);
  }
- const raw=await req.text();if(raw.length>200000)return error('REQ_005',413);const d=JSON.parse(raw),language=lang(d.language);
+ const d=await readJsonObject(req,200000),language=lang(d.language);
  if(action==='translate-skill'){
   const s=skill(d.skill),seed=id(s.id);
   if(seed)return response(getSkill(seed,language),true,'Localized lesson');
@@ -87,7 +89,7 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
   if(seeded)return response(demoCurriculum(seeded,language),true,'Localized seed curriculum');
   const goal=text(d.goal,180);
   if(demo())return error('CUR_004',503);
-  const ctx:Record<string,string>={};for(const k of ['experience','tools','time','focus'])if(typeof d.context?.[k]==='string')ctx[k]=d.context[k].slice(0,k==='focus'?480:350);
+  const ctx:Record<string,string>={},input=d.context&&typeof d.context==='object'&&!Array.isArray(d.context)?d.context as Record<string,unknown>:{};for(const k of ['experience','tools','time','focus']){const value=input[k];if(typeof value==='string')ctx[k]=value.slice(0,k==='focus'?480:350);}
   const interactive=d.interactive===true;
   if(interactive){const generated=await textResult(scope,'plan',{goal,language,ctx},()=>sarvam.plan(goal,language,ctx,scope));return response(generated.data,false,'Sarvam',generated.hit);}
   const generated=await textResult(scope,'curriculum',{goal,language,ctx},()=>sarvam.curriculum(goal,language,ctx,scope));
@@ -96,8 +98,8 @@ export async function POST(req:Request,{params}:{params:Promise<{action:string}>
  if(action==='understanding'){const s=step(d.step),a=text(d.answer,800);if(demo())return error('CUR_004',503);const result=await textResult(scope,'understanding',{title:s.title,instruction:s.instruction,criterion:s.criterion,question:s.question,a,language},()=>sarvam.understanding(s,a,language));return response(result.data,false,'Sarvam Prism',result.hit);}
  if(action==='coach'){const s=step(d.step),q=text(d.question),previous=typeof d.previous==='string'?d.previous.slice(0,1500):'';if(demo())return await local(()=>sarvam.coach(s,q,language,previous,scope),()=>demoCoach(s),'Sarvam 105B','Demo guidance',key('coach',{s,q,language,previous}));const result=await textResult(scope,'coach',{title:s.title,instruction:s.instruction,criterion:s.criterion,q,language,previous},()=>sarvam.coach(s,q,language,previous,scope));return response(result.data,false,'Sarvam',result.hit);}
  if(action==='speak'){const t=text(d.text,1500);return await local(()=>sarvam.speak(t,language),()=>offlineSpeak(t,language),'Bulbul','Offline synthesized voice',key('speak',{t,language}),true);}
- if(action==='reflect'){const s=skill(d.skill),a=text(d.answer);if(demo())return await local(()=>sarvam.reflect(s,a,scope),()=>demoReflection(s),'Sarvam 105B','Demo reflection',key('reflect',{title:s.title,question:s.reflection,language:s.language,a}));const result=await textResult(scope,'reflect',{title:s.title,question:s.reflection,language:s.language,a},()=>sarvam.reflect(s,a,scope));return response(result.data,false,'Sarvam',result.hit);}
+ if(action==='reflect'){const s={...skill(d.skill),language},a=text(d.answer);if(demo())return await local(()=>sarvam.reflect(s,a,scope),()=>demoReflection(s),'Sarvam 105B','Demo reflection',key('reflect',{title:s.title,question:s.reflection,language:s.language,a}));const result=await textResult(scope,'reflect',{title:s.title,question:s.reflection,language:s.language,a},()=>sarvam.reflect(s,a,scope));return response(result.data,false,'Sarvam',result.hit);}
  return error('REQ_006',404);
- }catch(e){const failure=e instanceof SyntaxError?new SarvamError('REQ_003',400):classify(e);console.warn('shagird_request_failed',{code:failure.code,status:failure.status});return error(failure.code,failure.status);}
+ }catch(e){if(e instanceof BodyError)return e.kind==='too-large'?error('REQ_005',413):error('REQ_003',400);const failure=e instanceof SyntaxError?new SarvamError('REQ_003',400):classify(e);console.warn('shagird_request_failed',{code:failure.code,status:failure.status});return error(failure.code,failure.status);}
 }
 
